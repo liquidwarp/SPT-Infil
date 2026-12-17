@@ -7,7 +7,8 @@ using SPT.Reflection.Patching;
 
 namespace Liquidwarp.Infil.Compat;
 
-/// A Fika client who picked a spawn spawns there, even in a raid set to spawn together.
+/// A matching area choice lets a joining client bypass Fika's spawn-together setting.
+/// SelectSpawnPointPatch keeps the game's spawn if the chosen points are missing.
 /// Fika's members are found by name, so Infil doesn't reference Fika.
 public class FikaClientSpawnPatch : ModulePatch
 {

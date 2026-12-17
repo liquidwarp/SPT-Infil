@@ -32,7 +32,7 @@ public class FikaSpawnTests
         Assert.That(_spawnTogether?.ReturnType, Is.EqualTo(typeof(bool)));
         Assert.That(_settings?.PropertyType, Is.EqualTo(typeof(RaidSettings)));
 
-        // BepInEx normally binds this getter while registering the Harmony patch in Unity.
+        // FikaClientSpawnPatch.Create normally resolves this getter before enabling the patch.
         _getterField = typeof(FikaClientSpawnPatch).GetField("_getRaidSettings", BindingFlags.NonPublic | BindingFlags.Static);
         _previousGetter = (MethodInfo)_getterField.GetValue(null);
         _getterField.SetValue(null, _settings.GetMethod);
