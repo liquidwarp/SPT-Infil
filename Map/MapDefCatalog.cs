@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Comfort.Common;
 using DynamicMaps.Data;
+using DynamicMaps.UI.Components;
 using DynamicMaps.UI.Controls;
 using DynamicMaps.Utils;
 using EFT.UI;
@@ -97,5 +99,58 @@ public static class MapDefCatalog
         var shown = MathUtils.GetRotatedVector2(offset, mapDef.CoordinateRotation);
         var sector = Mathf.RoundToInt(Mathf.Atan2(shown.y, shown.x) * Mathf.Rad2Deg / 45f);
         return Directions[(sector % 8 + 8) % 8];
+    }
+
+    internal static string DescribeLevels(MapLayer[] layers, List<Vector3> positions)
+    {
+        if (layers.Length == 0)
+            return null;
+
+        MapLayer defaultLayer = null;
+        foreach (var layer in layers)
+        {
+            if (layer.IsOnDefaultLevel)
+            {
+                defaultLayer = layer;
+                break;
+            }
+        }
+
+        var counts = new Dictionary<MapLayer, int>();
+        var others = 0;
+        foreach (var position in positions)
+        {
+            var layer = FindLayer(layers, MathUtils.ConvertToMapPosition(position), defaultLayer);
+            if (layer == null)
+                others++;
+            else
+                counts[layer] = counts.TryGetValue(layer, out var count) ? count + 1 : 1;
+        }
+
+        var lines = new List<(int Level, string Text)>();
+        foreach (var (layer, count) in counts)
+            lines.Add((layer.Level, $"{layer.name}: {count}"));
+        if (others > 0)
+            lines.Add((int.MaxValue, $"Other: {others}"));
+        lines.Sort();
+
+        return string.Join("\n", lines.Select(line => line.Text));
+    }
+
+    internal static MapLayer FindLayer(MapLayer[] layers, Vector3 position, MapLayer defaultLayer = null)
+    {
+        var best = defaultLayer;
+        var bestVolume = float.MaxValue;
+        foreach (var layer in layers)
+        {
+            if (!layer.IsCoordinateInLayer(position))
+                continue;
+
+            var volume = layer.GetMatchingBoundVolume(position);
+            if (volume < bestVolume)
+                (best, bestVolume) = (layer, volume);
+        }
+
+        return best;
     }
 }

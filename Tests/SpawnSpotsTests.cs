@@ -86,6 +86,19 @@ public class SpawnSpotsTests
         Assert.That(areas[0].Where, Is.Null);
     }
 
+    [Test]
+    public void EqualDistancePairsMergeInSourceOrder()
+    {
+        // Either neighbor fits with the middle point, but all three exceed Factory's 50 m limit.
+        var location = Location("factory4_day", Point("middle", 30), Point("east", 60), Point("west"));
+
+        var areas = SpawnSpots.For(location, EPlayerSide.Usec, null);
+
+        Assert.That(areas, Has.Count.EqualTo(2));
+        Assert.That(areas[0].PointIds, Is.EquivalentTo(new[] { "middle", "east" }));
+        Assert.That(areas[1].PointIds, Is.EquivalentTo(new[] { "west" }));
+    }
+
     [TestCase(30, 40, 1)]
     [TestCase(36, 36, 2)]
     public void DiagonalSpreadUsesDistanceInTheWorldPlane(float x, float z, int expectedAreas)

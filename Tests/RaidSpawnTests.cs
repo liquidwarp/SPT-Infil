@@ -146,10 +146,12 @@ public class RaidSpawnTests
         Assert.That(SpawnChoiceStore.Unreached, Is.Null);
     }
 
-    [Test]
-    public void VanillaPointInsideAreaIsKeptEvenWhenAnotherIsFartherFromPlayers()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void VanillaPointInsideAreaIsKeptEvenWhenAnotherIsFartherFromPlayers(bool blocked)
     {
         var near = Point("near");
+        near.SpawnBlocked = blocked;
         var far = Point("far", 500);
         ISpawnPoint result = near;
         _world.RegisteredPlayers.Add(PlayerAt(0));
@@ -215,7 +217,7 @@ public class RaidSpawnTests
         Choose(ESideType.Pmc, usable.Id, ineligible.Id);
         ISpawnPoint result = Point("vanilla");
 
-        SelectSpawnPointPatch.Apply(SystemWith(usable, ineligible), EPlayerSide.Usec, null, PmcId, _session, ref result);
+        SelectSpawnPointPatch.Apply(SystemWith(ineligible, usable), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
         Assert.That(result, Is.SameAs(usable));
     }
@@ -231,6 +233,20 @@ public class RaidSpawnTests
         SelectSpawnPointPatch.Apply(SystemWith(blocked), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
         Assert.That(result, Is.SameAs(blocked));
+    }
+
+    [Test]
+    public void FallsBackToAnAreaPointWhenEveryDistanceIsZero()
+    {
+        var first = Point("first");
+        var second = Point("second");
+        _world.RegisteredPlayers.Add(PlayerAt(0));
+        Choose(ESideType.Pmc, first.Id, second.Id);
+        ISpawnPoint result = Point("vanilla");
+
+        SelectSpawnPointPatch.Apply(SystemWith(first, second), EPlayerSide.Usec, null, PmcId, _session, ref result);
+
+        Assert.That(result, Is.SameAs(first).Or.SameAs(second));
     }
 
     [Test]

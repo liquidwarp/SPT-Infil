@@ -1,4 +1,7 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using DynamicMaps.Data;
+using DynamicMaps.UI.Components;
 using Liquidwarp.Infil.Map;
 using NUnit.Framework;
 using UnityEngine;
@@ -68,5 +71,37 @@ public class MapDescriptionTests
 
         map.Bounds.Max = new Vector2(10, 0);
         Assert.That(MapDefCatalog.DescribeWhere(map, Vector3.zero), Is.Null);
+    }
+
+    [Test]
+    public void FloorChoiceUsesTheSmallestContainingBoundInEitherLayerOrder()
+    {
+        var building = LayerWithBounds(10);
+        var room = LayerWithBounds(5);
+
+        Assert.That(MapDefCatalog.FindLayer([building, room], Vector3.zero), Is.SameAs(room));
+        Assert.That(MapDefCatalog.FindLayer([room, building], Vector3.zero), Is.SameAs(room));
+        Assert.That(MapDefCatalog.FindLayer([room, building], new Vector3(0, 8, 0)), Is.SameAs(building));
+        Assert.That(MapDefCatalog.FindLayer([room, building], new Vector3(0, 0, 12)), Is.Null);
+        Assert.That(MapDefCatalog.FindLayer([room, building], new Vector3(0, 0, 12), building), Is.SameAs(building));
+        Assert.That(MapDefCatalog.FindLayer([room, building], Vector3.zero, building), Is.SameAs(room));
+    }
+
+    [Test]
+    public void FloorSummaryFallsBackToTheTotalOrCountsUnassignedPoints()
+    {
+        List<Vector3> positions = [new(20, 4, 0), new(0, 0, 40)];
+
+        Assert.That(MapDefCatalog.DescribeLevels([], positions), Is.Null);
+        Assert.That(MapDefCatalog.DescribeLevels([LayerWithBounds(5)], positions), Is.EqualTo("Other: 2"));
+    }
+
+    private static MapLayer LayerWithBounds(float halfSize)
+    {
+        var layer = (MapLayer)RuntimeHelpers.GetUninitializedObject(typeof(MapLayer));
+        var bounds = new BoundingRectangularSolid { Min = Vector3.one * -halfSize, Max = Vector3.one * halfSize };
+        typeof(MapLayer).GetField("_def", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(layer, new MapLayerDef { GameBounds = [bounds] });
+        return layer;
     }
 }

@@ -68,7 +68,7 @@ public static class SpawnSpots
         return spots;
     }
 
-    /// Complete-linkage clustering
+    // Complete linkage uses the farthest pair of points between two clusters.
     private static List<List<int>> Cluster(List<Vector3> positions, float maxSpread)
     {
         var count = positions.Count;
@@ -82,28 +82,39 @@ public static class SpawnSpots
         var nearest = Enumerable.Range(0, count).Select(i => Nearest(distances, active, i)).ToArray();
         while (true)
         {
-            var a = -1;
-            for (var i = 0; i < count; i++)
-                if (active[i] && nearest[i] >= 0 && (a < 0 || distances[i, nearest[i]] < distances[a, nearest[a]]))
-                    a = i;
-
-            if (a < 0 || distances[a, nearest[a]] > maxSpread)
+            var (survivor, absorbed) = ClosestPair(distances, active, nearest);
+            if (survivor < 0 || distances[survivor, absorbed] > maxSpread)
                 break;
 
-            // Merging only ever grows distances: only rows that pointed at the merged pair need a new nearest
-            var b = nearest[a];
-            clusters[a].AddRange(clusters[b]);
-            active[b] = false;
+            clusters[survivor].AddRange(clusters[absorbed]);
+            active[absorbed] = false;
             for (var k = 0; k < count; k++)
-                if (active[k] && k != a)
-                    distances[a, k] = distances[k, a] = Mathf.Max(distances[a, k], distances[b, k]);
+                if (active[k] && k != survivor)
+                    distances[survivor, k] = distances[k, survivor] = Mathf.Max(distances[survivor, k], distances[absorbed, k]);
 
+            // Merging never reduces a distance, so other nearest neighbors stay valid.
             for (var k = 0; k < count; k++)
-                if (active[k] && (k == a || nearest[k] == a || nearest[k] == b))
+                if (active[k] && (k == survivor || nearest[k] == survivor || nearest[k] == absorbed))
                     nearest[k] = Nearest(distances, active, k);
         }
 
         return Enumerable.Range(0, count).Where(i => active[i]).Select(i => clusters[i]).ToList();
+    }
+
+    private static (int Survivor, int Absorbed) ClosestPair(float[,] distances, bool[] active, int[] nearest)
+    {
+        int survivor = -1, absorbed = -1;
+        for (var i = 0; i < active.Length; i++)
+        {
+            if (!active[i] || nearest[i] < 0)
+                continue;
+
+            // Keep the first pair on ties so area numbers follow the source order.
+            if (survivor < 0 || distances[i, nearest[i]] < distances[survivor, absorbed])
+                (survivor, absorbed) = (i, nearest[i]);
+        }
+
+        return (survivor, absorbed);
     }
 
     private static int Nearest(float[,] distances, bool[] active, int i)

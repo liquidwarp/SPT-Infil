@@ -9,6 +9,7 @@ using EFT.InputSystem;
 using EFT.UI;
 using JsonType;
 using Liquidwarp.Infil.Compat;
+using Liquidwarp.Infil.Map;
 using Liquidwarp.Infil.Spawn;
 using TMPro;
 using UnityEngine;
@@ -246,7 +247,7 @@ public class SpawnPickerWindow : InputNode
         label.rectTransform.anchoredPosition = new Vector2(0f, MarkerSize.y / 2f - SelectedMarkerSize.y * DotRadius);
         UIUtils.TrySetTMPOutline(label);
 
-        var spawnMarker = new SpawnMarker { Spot = spot, Marker = rect, Image = image, Levels = DescribeLevels(layers, spot) };
+        var spawnMarker = new SpawnMarker { Spot = spot, Marker = rect, Image = image, Levels = MapDefCatalog.DescribeLevels(layers, spot.PointPositions) };
         marker.AddComponent<ClickTrigger>().Init(eventData =>
         {
             if (eventData.button == PointerEventData.InputButton.Left)
@@ -391,59 +392,6 @@ public class SpawnPickerWindow : InputNode
             layer.transform.SetAsLastSibling();
             layer.GetComponent<Graphic>().color = new Color(1f, 1f, 1f, layer.IsOnDefaultLevel ? 1f : OtherLevelAlpha);
         }
-    }
-
-    internal static string DescribeLevels(MapLayer[] layers, SpawnSpot spot)
-    {
-        if (layers.Length == 0)
-            return null;
-
-        MapLayer defaultLayer = null;
-        foreach (var layer in layers)
-        {
-            if (layer.IsOnDefaultLevel)
-            {
-                defaultLayer = layer;
-                break;
-            }
-        }
-
-        var counts = new Dictionary<MapLayer, int>();
-        var others = 0;
-        foreach (var position in spot.PointPositions)
-        {
-            var layer = FindLayer(layers, MathUtils.ConvertToMapPosition(position)) ?? defaultLayer;
-            if (layer == null)
-                others++;
-            else
-                counts[layer] = counts.TryGetValue(layer, out var count) ? count + 1 : 1;
-        }
-
-        var lines = new List<(int Level, string Text)>();
-        foreach (var (layer, count) in counts)
-            lines.Add((layer.Level, $"{layer.name}: {count}"));
-        if (others > 0)
-            lines.Add((int.MaxValue, $"Other: {others}"));
-        lines.Sort();
-
-        return string.Join("\n", lines.Select(line => line.Text));
-    }
-
-    internal static MapLayer FindLayer(MapLayer[] layers, Vector3 position)
-    {
-        MapLayer best = null;
-        var bestVolume = float.MaxValue;
-        foreach (var layer in layers)
-        {
-            if (!layer.IsCoordinateInLayer(position))
-                continue;
-
-            var volume = layer.GetMatchingBoundVolume(position);
-            if (volume < bestVolume)
-                (best, bestVolume) = (layer, volume);
-        }
-
-        return best;
     }
 
     private static Sprite GetDotSprite()

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using EFT;
 using EFT.Game.Spawning;
@@ -44,24 +43,41 @@ public class SelectSpawnPointPatch : ModulePatch
             return;
 
         SpawnChoiceStore.MarkReached();
-        var points = spawnSystem._spawnPoints.Where(p => spot.PointIds.Contains(p.Id)).ToList();
+        var points = new List<ISpawnPoint>(spot.PointIds.Count);
+        foreach (var point in spawnSystem._spawnPoints)
+            if (spot.PointIds.Contains(point.Id))
+                points.Add(point);
+
         if (points.Count == 0)
         {
             Plugin.LogSource.LogWarning($"Chosen spawn {spot.Label} does not exist on this map: keeping the default spawn");
             return;
         }
 
-        result = points.Contains(result) ? result : SafestPoint(spawnSystem, points, side, person);
+        // Keep EFT's pick anywhere in the chosen area, even if the point is now blocked.
+        if (!points.Contains(result))
+            result = SafestPoint(spawnSystem, points, side, person);
         Plugin.LogSource.LogInfo($"Spawning at {spot.Label}: point {result.Id} {result.Position}");
     }
 
     private static ISpawnPoint SafestPoint(SpawnSystem spawnSystem, List<ISpawnPoint> points, EPlayerSide side, IPlayer person)
     {
-        var usable = points.Where(p => !p.SpawnBlocked && p.Sides.Contain(side)).ToList();
-        if (usable.Count > 0)
-            points = usable;
+        // Compact in scene order. If none qualify, keep the whole area as the fallback.
+        var usable = 0;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var point = points[i];
+            if (!point.SpawnBlocked && point.Sides.Contain(side))
+                points[usable++] = point;
+        }
+        if (usable > 0)
+            points.RemoveRange(usable, points.Count - usable);
 
-        var others = spawnSystem._players.Except(person).ToList();
+        var others = new List<IPlayer>();
+        foreach (var player in spawnSystem._players)
+            if (person == null || player != person)
+                others.Add(player);
+
         return points.FarthestFromPlayersOnDistanceWithRandom(others, spawnSystem._settings.SpawnSafeDistanceSqr) ?? points.RandomElement();
     }
 }

@@ -4,16 +4,13 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using BepInEx.Logging;
 using DynamicMaps.Data;
-using DynamicMaps.UI.Components;
 using EFT;
 using EFT.Game.Spawning;
 using EFT.UI.Matchmaker;
 using JsonType;
 using Liquidwarp.Infil.Patches;
 using Liquidwarp.Infil.Spawn;
-using Liquidwarp.Infil.UI;
 using NUnit.Framework;
-using UnityEngine;
 using Controller = EFT.UI.Matchmaker.MatchMakerSelectionLocationScreen.SelectionLocationScreenController;
 
 namespace Liquidwarp.Infil.Tests;
@@ -115,27 +112,6 @@ public sealed class PickerTests
         Assert.That(ConfirmationScreenPatch.Describe(raid), Is.EqualTo(expected));
     }
 
-    [Test]
-    public void FloorChoiceUsesTheSmallestContainingBoundInEitherLayerOrder()
-    {
-        var building = LayerWithBounds(10);
-        var room = LayerWithBounds(5);
-
-        Assert.That(SpawnPickerWindow.FindLayer([building, room], Vector3.zero), Is.SameAs(room));
-        Assert.That(SpawnPickerWindow.FindLayer([room, building], Vector3.zero), Is.SameAs(room));
-        Assert.That(SpawnPickerWindow.FindLayer([room, building], new Vector3(0, 8, 0)), Is.SameAs(building));
-        Assert.That(SpawnPickerWindow.FindLayer([room, building], new Vector3(0, 0, 12)), Is.Null);
-    }
-
-    [Test]
-    public void FloorSummaryFallsBackToTheTotalOrCountsUnassignedPoints()
-    {
-        var spot = new SpawnSpot { PointPositions = [new Vector3(20, 4, 0), new Vector3(0, 0, 40)] };
-
-        Assert.That(SpawnPickerWindow.DescribeLevels([], spot), Is.Null);
-        Assert.That(SpawnPickerWindow.DescribeLevels([LayerWithBounds(5)], spot), Is.EqualTo("Other: 2"));
-    }
-
     private static Controller LocationController(LocationSettings.Location location, bool transit = false)
     {
         // A live screen constructor needs the Unity player. These paths only read its selected location.
@@ -145,14 +121,5 @@ public sealed class PickerTests
             .SetValue(controller.Screen, location);
         typeof(Controller).GetField(nameof(Controller.RaidSettings))!.SetValue(controller, new RaidSettings { isInTransition = transit });
         return controller;
-    }
-
-    private static MapLayer LayerWithBounds(float halfSize)
-    {
-        var layer = (MapLayer)RuntimeHelpers.GetUninitializedObject(typeof(MapLayer));
-        var bounds = new BoundingRectangularSolid { Min = Vector3.one * -halfSize, Max = Vector3.one * halfSize };
-        typeof(MapLayer).GetField("_def", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .SetValue(layer, new MapLayerDef { GameBounds = [bounds] });
-        return layer;
     }
 }
