@@ -9,7 +9,7 @@
         <ModName>Infil</ModName>
         <ModGuidPrefix>net.liquidwarp</ModGuidPrefix>
         <Version>2.2.0</Version>
-        <ClientSPTVersion>4.1.6</ClientSPTVersion>
+        <ClientSPTVersion>4.1.7</ClientSPTVersion>
         <DynamicMapsVersion>1.3.0</DynamicMapsVersion>
         <Product>$(ModName)</Product>
         <RootNamespace>$(Authors).$(MSBuildProjectName)</RootNamespace>
