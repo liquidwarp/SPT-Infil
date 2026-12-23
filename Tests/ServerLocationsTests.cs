@@ -6,7 +6,6 @@ using EFT;
 using EFT.Game.Spawning;
 using Liquidwarp.Infil.Spawn;
 using NUnit.Framework;
-using JsonSerializationException = Newtonsoft.Json.JsonSerializationException;
 
 namespace Liquidwarp.Infil.Tests;
 
@@ -40,13 +39,11 @@ public sealed class ServerLocationsTests
         var location = ServerLocations.Extract(json, "requested");
 
         Assert.That(location.Id, Is.EqualTo("map-variant"));
-        Assert.That(location._Id, Is.EqualTo("backend-id"));
         var point = location.SpawnPointParams.Single();
         Assert.That(point.Id, Is.EqualTo("gate"));
-        Assert.That((point.Position.x, point.Position.y, point.Position.z), Is.EqualTo((-12.5f, 2f, 45f)));
+        Assert.That((point.Position.Value.X, point.Position.Value.Y, point.Position.Value.Z), Is.EqualTo((-12.5f, 2f, 45f)));
         Assert.That(point.Categories, Is.EqualTo(ESpawnCategoryMask.Player | ESpawnCategoryMask.Coop));
         Assert.That(point.Sides, Is.EqualTo(EPlayerSideMask.Usec | EPlayerSideMask.Savage));
-        Assert.That(point.ColliderParams, Is.TypeOf<SpawnSphereParams>());
     }
 
     [TestCase("""{"locations":{"wanted":{"Id":"outside-data"}}}""")]
@@ -61,16 +58,19 @@ public sealed class ServerLocationsTests
     [Test]
     public void InvalidSelectedSpawnDataPropagatesToThePickerFallback()
     {
-        const string json = """{"data":{"locations":{"wanted":{"SpawnPointParams":"invalid"}}}}""";
-        Assert.Throws<JsonSerializationException>(() => ServerLocations.Extract(json, "wanted"));
+        const string json = """{"data":{"locations":{"wanted":{"Id":"Woods","SpawnPointParams":"invalid"}}}}""";
+        Assert.Throws<JsonException>(() => ServerLocations.Extract(json, "wanted"));
     }
 
-    [Test]
-    public void InstalledFactorySpawnPointsSurviveTheServerResponseAndPickerPipeline()
+    [TestCase("factory4_day")]
+    [TestCase("icebreaker")]
+    [TestCase("terminal")]
+    [TestCase("tarkovstreets")]
+    public void InstalledSpawnPointsSurviveTheServerResponseAndPickerPipeline(string map)
     {
-        var path = Path.Combine(GameInstallation.Root, "SPT_Runtime", "SPT_Data", "database", "locations", "factory4_day", "base.json");
+        var path = Path.Combine(GameInstallation.Root, "SPT_Runtime", "SPT_Data", "database", "locations", map, "base.json");
         if (!File.Exists(path))
-            Assert.Ignore("The supplied client installation has no Factory server database.");
+            Assert.Ignore($"The supplied client installation has no {map} server database.");
 
         var databaseJson = File.ReadAllText(path);
         using var database = JsonDocument.Parse(databaseJson);
@@ -80,7 +80,7 @@ public sealed class ServerLocationsTests
         var response = JsonSerializer.Serialize(new { data = new { locations = new Dictionary<string, JsonElement> { [key] = row } } });
 
         var location = ServerLocations.Extract(response, key);
-        var spots = SpawnSpots.For(location, EPlayerSide.Usec, null);
+        var spots = SpawnSpots.For(location, EPlayerSide.Usec);
 
         Assert.That(location.Id, Is.EqualTo(row.GetProperty("Id").GetString()));
         Assert.That(location.SpawnPointParams.Select(point => point.Id),
@@ -91,5 +91,12 @@ public sealed class ServerLocationsTests
             .Select(point => point.GetProperty("Id").GetString()).ToArray();
         Assert.That(expectedUsecIds, Is.Not.Empty);
         Assert.That(spots.SelectMany(spot => spot.PointIds), Is.EquivalentTo(expectedUsecIds));
+
+        var expectedScavIds = source.EnumerateArray().Where(point =>
+            point.GetProperty("Categories").EnumerateArray().Any(value => value.GetString() is "Player" or "All") &&
+            point.GetProperty("Sides").EnumerateArray().Any(value => value.GetString() is "Savage" or "All"))
+            .Select(point => point.GetProperty("Id").GetString()).ToArray();
+        var scav = SpawnSpots.For(location, EPlayerSide.Savage);
+        Assert.That(scav.SelectMany(spot => spot.PointIds), Is.EquivalentTo(expectedScavIds));
     }
 }

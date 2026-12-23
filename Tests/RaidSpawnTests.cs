@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
@@ -14,7 +12,7 @@ using UnityEngine;
 
 namespace Liquidwarp.Infil.Tests;
 
-[TestFixture, NonParallelizable]
+[TestFixture, NonParallelizable, Category("Client")]
 public class RaidSpawnTests
 {
     private const string PmcId = "000000000000000000000001";
@@ -34,21 +32,19 @@ public class RaidSpawnTests
         Plugin.LogSource = new ManualLogSource(nameof(RaidSpawnTests));
         SpawnChoiceStore.Clear();
 
-        // Bypass the Unity scene and backend constructors. Selection only reads the map,
-        // registered players and the session's two profiles.
-        _world = (GameWorld)RuntimeHelpers.GetUninitializedObject(typeof(ClientLocalGameWorld));
+        _world = ClientTests.Component<ClientLocalGameWorld>();
         _world.LocationId = Map;
-        typeof(GameWorld).GetField(nameof(GameWorld.RegisteredPlayers)).SetValue(_world, new List<IPlayer>());
+        _world.RegisteredPlayers = new Il2CppSystem.Collections.Generic.List<IPlayer>();
         Singleton<GameWorld>.Instance = _world;
 
-        var pmc = (Profile)RuntimeHelpers.GetUninitializedObject(typeof(Profile));
-        var scav = (Profile)RuntimeHelpers.GetUninitializedObject(typeof(Profile));
+        var pmc = ClientTests.Bare<Profile>();
+        var scav = ClientTests.Bare<Profile>();
         pmc.Id = PmcId;
         scav.Id = ScavId;
-        typeof(Profile).GetField(nameof(Profile.PetId)).SetValue(pmc, new MongoID(ScavId));
-        _session = (EftClientBackendSession)RuntimeHelpers.GetUninitializedObject(typeof(EftClientBackendSession));
+        pmc.PetId = new Il2CppSystem.Nullable<MongoID>(new MongoID(ScavId));
+        _session = ClientTests.Bare<EftClientBackendSession>();
         _session._profile = pmc;
-        _session._allProfiles = [pmc, scav];
+        _session._AllProfiles_k__BackingField = new[] { pmc, scav };
     }
 
     [TearDown]
@@ -57,6 +53,45 @@ public class RaidSpawnTests
         SpawnChoiceStore.Clear();
         Singleton<GameWorld>.Instance = _previousWorld;
         Plugin.LogSource = _previousLog;
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void NativeSpawnSelectorAppliesChoice(bool scav)
+    {
+        var vanilla = Point("vanilla");
+        vanilla.Categories = ESpawnCategoryMask.Player;
+        var chosen = Point("chosen", 10);
+        chosen.Categories = ESpawnCategoryMask.Bot;
+        var scene = SystemWith(vanilla, chosen);
+        if (scav)
+        {
+            // The solo Scav selector queries all bot zones before the postfix runs.
+            var zone = ClientTests.Component<BotZone>();
+            zone._spawnPoints = new ISpawnPoint[] { vanilla };
+            var bots = ClientTests.Bare<BotsController>();
+            bots._botSpawner = ClientTests.Bare<BotSpawner>();
+            bots._botSpawner._allBotZones = new[] { zone };
+            scene._zones = bots;
+        }
+        ISpawnSystem system = scene;
+        var session = typeof(SPTushonka.Reflection.Utils.PatchConstants).GetField("_backEndSession",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var previous = session.GetValue(null);
+        try
+        {
+            session.SetValue(null, _session);
+            Choose(scav ? ESideType.Savage : ESideType.Pmc, chosen.Id);
+            var result = scav
+                ? system.SelectPlayerSavageSpawn(ESpawnCategory.Player, profileId: ScavId)
+                : system.SelectSpawnPoint(ESpawnCategory.Player, EPlayerSide.Usec, profileId: PmcId);
+            Assert.That(SpawnChoiceStore.Unreached, Is.Null);
+            Assert.That(result.Pointer, Is.EqualTo(chosen.Pointer));
+        }
+        finally
+        {
+            session.SetValue(null, previous);
+        }
     }
 
     [TestCase(ESpawnCategory.Bot)]
@@ -73,7 +108,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Postfix(null, category, EPlayerSide.Usec, null, PmcId, ref result);
 
-        Assert.That(result, Is.SameAs(vanilla));
+        Assert.That(result.Pointer, Is.EqualTo(vanilla.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Not.Null);
         Assert.That(logged, Is.Empty);
     }
@@ -88,7 +123,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(Point("chosen")), EPlayerSide.Usec, null, profileId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(vanilla));
+        Assert.That(result.Pointer, Is.EqualTo(vanilla.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Not.Null);
     }
 
@@ -101,7 +136,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(Point("chosen")), EPlayerSide.Usec, null, PmcId, null, ref result);
 
-        Assert.That(result, Is.SameAs(vanilla));
+        Assert.That(result.Pointer, Is.EqualTo(vanilla.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Not.Null);
     }
 
@@ -115,7 +150,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(Point("chosen")), EPlayerSide.Bear, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(vanilla));
+        Assert.That(result.Pointer, Is.EqualTo(vanilla.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Not.Null);
     }
 
@@ -127,7 +162,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(Point("other")), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(vanilla));
+        Assert.That(result.Pointer, Is.EqualTo(vanilla.Pointer));
     }
 
     [TestCase(EPlayerSide.Usec, ESideType.Pmc, PmcId)]
@@ -142,7 +177,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(vanilla, chosen), faction, null, profileId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(chosen));
+        Assert.That(result.Pointer, Is.EqualTo(chosen.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Null);
     }
 
@@ -159,7 +194,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(near, far), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(near));
+        Assert.That(result.Pointer, Is.EqualTo(near.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Null);
     }
 
@@ -174,7 +209,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(vanilla), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(vanilla));
+        Assert.That(result.Pointer, Is.EqualTo(vanilla.Pointer));
         Assert.That(SpawnChoiceStore.Unreached, Is.Null);
         Assert.That(logged, Does.Contain(LogLevel.Warning));
     }
@@ -190,7 +225,7 @@ public class RaidSpawnTests
             ]}}}}
             """;
         var location = ServerLocations.Extract(response, "map-key");
-        var areas = SpawnSpots.For(location, EPlayerSide.Bear, null);
+        var areas = SpawnSpots.For(location, EPlayerSide.Bear);
         var selected = areas.Single(area => area.Label == "#1");
         Assert.That(selected.PointIds, Is.EquivalentTo(new[] { "gate", "shed" }));
         SpawnChoiceStore.Set(location.Id, ESideType.Pmc, selected);
@@ -200,7 +235,7 @@ public class RaidSpawnTests
         var scene = SystemWith(result, shed, Point("new-point", 5));
         SelectSpawnPointPatch.Apply(scene, EPlayerSide.Bear, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(shed));
+        Assert.That(result.Pointer, Is.EqualTo(shed.Pointer));
         RaidStartedPatch.Postfix(_world);
         Assert.That(SpawnChoiceStore.Get(location.Id, ESideType.Pmc), Is.Null);
     }
@@ -219,7 +254,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(ineligible, usable), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(usable));
+        Assert.That(result.Pointer, Is.EqualTo(usable.Pointer));
     }
 
     [Test]
@@ -232,7 +267,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(blocked), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(blocked));
+        Assert.That(result.Pointer, Is.EqualTo(blocked.Pointer));
     }
 
     [Test]
@@ -246,7 +281,7 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(first, second), EPlayerSide.Usec, null, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(first).Or.SameAs(second));
+        Assert.That(result.Pointer, Is.EqualTo(first.Pointer).Or.EqualTo(second.Pointer));
     }
 
     [Test]
@@ -262,8 +297,8 @@ public class RaidSpawnTests
 
         SelectSpawnPointPatch.Apply(SystemWith(nearOther, nearSelf), EPlayerSide.Usec, self, PmcId, _session, ref result);
 
-        Assert.That(result, Is.SameAs(nearSelf));
-        Assert.That(((PositionedPlayer)(object)self).PositionReads, Is.Zero);
+        Assert.That(result.Pointer, Is.EqualTo(nearSelf.Pointer));
+        Assert.That(self.PositionReads, Is.Zero);
     }
 
     private static SpawnPoint Point(string id, float x = 0) =>
@@ -274,35 +309,33 @@ public class RaidSpawnTests
 
     private SpawnSystem SystemWith(params ISpawnPoint[] points)
     {
-        var collection = new SpawnPointsCollection(points.ToDictionary(point => point, _ => (SpawnPointMarker)null), null);
-        return new SpawnSystem(SpawnSystemSettings.CreateDefault(), () => 0, _world, null, collection);
+        var dictionary = new Il2CppSystem.Collections.Generic.Dictionary<ISpawnPoint, SpawnPointMarker>();
+        foreach (var point in points)
+            dictionary.Add(point, null);
+        var collection = new SpawnPointsCollection(dictionary, null);
+        return new SpawnSystem(SpawnSystemSettings.CreateDefault(), new Func<float>(() => 0), _world, null, collection);
     }
 
-    private static IPlayer PlayerAt(float x)
+    private static PositionedPlayer PlayerAt(float x)
     {
-        var player = DispatchProxy.Create<IPlayer, PositionedPlayer>();
-        ((PositionedPlayer)(object)player).Location = new Vector3(x, 0, 0);
+        var player = ClientTests.Component<PositionedPlayer>();
+        player.TestPosition = new Vector3(x, 0, 0);
+        var health = ClientTests.Bare<ObservedPlayerHealthController>();
+        health._IsAlive_k__BackingField = true;
+        player._healthController = health;
         return player;
     }
 
-    // GameWorld enumerates living players, then EFT measures their distance from each point.
-    public class PositionedPlayer : DispatchProxy
+    public class PositionedPlayer(IntPtr pointer) : Player(pointer)
     {
-        private readonly ObservedPlayerHealthController _health = new(null) { IsAlive = true };
-        public Vector3 Location;
-        public int PositionReads { get; private set; }
-
-        protected override object Invoke(MethodInfo method, object[] args)
+        public Vector3 TestPosition;
+        public int PositionReads;
+        public override Vector3 Position
         {
-            switch (method.Name)
+            get
             {
-                case "get_HealthController":
-                    return _health;
-                case "get_Position":
-                    PositionReads++;
-                    return Location;
-                default:
-                    throw new NotSupportedException(method.Name);
+                PositionReads++;
+                return TestPosition;
             }
         }
     }

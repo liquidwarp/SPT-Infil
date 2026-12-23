@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using DynamicMaps.Data;
 using DynamicMaps.UI.Components;
 using Liquidwarp.Infil.Map;
@@ -8,17 +7,9 @@ using UnityEngine;
 
 namespace Liquidwarp.Infil.Tests;
 
-[TestFixture]
+[TestFixture, Category("Client")]
 public class MapDescriptionTests
 {
-    [Test]
-    public void MissingDynamicMapsInstanceYieldsNoOverview()
-    {
-        // Dynamic Maps opens a native installation-error dialog if its SVG parser cannot load.
-        Assert.That(Type.GetType("Unity.VectorGraphics.SVGParser, Unity.VectorGraphics"), Is.Not.Null);
-        Assert.That(MapDefCatalog.Find("woods"), Is.Null);
-    }
-
     [Test]
     public void UsesNearestNamedLandmarkInTheMapPlaneAndFormatsMultilineNames()
     {
@@ -90,7 +81,7 @@ public class MapDescriptionTests
     [Test]
     public void FloorSummaryFallsBackToTheTotalOrCountsUnassignedPoints()
     {
-        List<Vector3> positions = [new(20, 4, 0), new(0, 0, 40)];
+        List<System.Numerics.Vector3> positions = [new(20, 4, 0), new(0, 0, 40)];
 
         Assert.That(MapDefCatalog.DescribeLevels([], positions), Is.Null);
         Assert.That(MapDefCatalog.DescribeLevels([LayerWithBounds(5)], positions), Is.EqualTo("Other: 2"));
@@ -98,7 +89,7 @@ public class MapDescriptionTests
 
     private static MapLayer LayerWithBounds(float halfSize)
     {
-        var layer = (MapLayer)RuntimeHelpers.GetUninitializedObject(typeof(MapLayer));
+        var layer = new GameObject("Test layer").AddComponent<MapLayer>();
         var bounds = new BoundingRectangularSolid { Min = Vector3.one * -halfSize, Max = Vector3.one * halfSize };
         typeof(MapLayer).GetField("_def", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(layer, new MapLayerDef { GameBounds = [bounds] });

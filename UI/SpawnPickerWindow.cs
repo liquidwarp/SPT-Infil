@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using DynamicMaps.Data;
 using DynamicMaps.UI.Components;
 using DynamicMaps.Utils;
@@ -13,13 +14,12 @@ using Liquidwarp.Infil.Map;
 using Liquidwarp.Infil.Spawn;
 using TMPro;
 using UnityEngine;
-using UnityEngine.Events;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Liquidwarp.Infil.UI;
 
-public class SpawnPickerWindow : InputNode
+public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
 {
     private static string GroupNote => FikaClientSpawnPatch.Enabled
         ?"\n\n<color=#B3B3B3><i>With Fika, your choice here overrides spawning together. Without one, in a group set to spawn together, you spawn at the host's location.</i></color>"
@@ -64,23 +64,24 @@ public class SpawnPickerWindow : InputNode
         public string Levels;
     }
 
+    internal static bool IsOpen => _instance != null || _cover != null;
+
     public static void Open(MapDef mapDef, LocationSettings.Location location, List<SpawnSpot> spots, ESideType side, InputNode screen, DefaultUIButton ownerButton, Action onNext)
     {
         CloseOpen();
 
         var root = CreateCanvas("InfilPicker");
-        _instance = root.AddComponent<SpawnPickerWindow>();
-        _instance._location = location;
-        _instance._side = side;
-        _instance._ownerButton = ownerButton;
-        _instance._onNext = onNext;
-
-        // Child input nodes get keys before their parent: we see Escape before the location screen does
-        _instance._screen = screen;
-        screen.Add(_instance);
-
         try
         {
+            _instance = root.AddComponent<SpawnPickerWindow>();
+            _instance._location = location;
+            _instance._side = side;
+            _instance._ownerButton = ownerButton;
+            _instance._onNext = onNext;
+
+            // Child nodes see Escape before the location screen does.
+            _instance._screen = screen;
+            screen.Add(_instance);
             _instance.Build(mapDef, spots);
         }
         catch
@@ -116,13 +117,13 @@ public class SpawnPickerWindow : InputNode
         _cover = null;
     }
 
-    private class Cover : InputNode
+    private class Cover(IntPtr pointer) : InputNode(pointer)
     {
         public InputNode Screen;
 
         public override ETranslateResult TranslateCommand(ECommand command) => ETranslateResult.BlockAll;
 
-        public override void TranslateAxes(ref float[] axes)
+        public override void TranslateAxes(ref Il2CppStructArray<float> axes)
         {
         }
 
@@ -140,7 +141,7 @@ public class SpawnPickerWindow : InputNode
 
     private static GameObject CreateCanvas(string name)
     {
-        var root = new GameObject(name, typeof(RectTransform));
+        var root = new GameObject(name, Il2CppType.Of<RectTransform>());
         var canvas = root.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         canvas.sortingOrder = 1000;
@@ -171,7 +172,7 @@ public class SpawnPickerWindow : InputNode
         BuildPanel(background);
 
         var chosen = SpawnChoiceStore.Get(_location.Id, _side);
-        Select(chosen != null ? _markers.FirstOrDefault(marker => marker.Spot.PointIds.SetEquals(chosen.PointIds)) : null);
+        Select(chosen != null ? _markers.Find(marker => marker.Spot.PointIds.SetEquals(chosen.PointIds)) : null);
     }
 
     private void BuildMap(GameObject parent, MapDef mapDef, List<SpawnSpot> spots)
@@ -217,14 +218,17 @@ public class SpawnPickerWindow : InputNode
         _pulse.gameObject.SetActive(false);
 
         foreach (var spot in spots)
+        {
+            spot.Where = MapDefCatalog.DescribeWhere(mapDef, MapDefCatalog.MapPosition(spot.Position));
             AddSpawnMarker(markerContainer, spot, layers, zoom, mapDef.CoordinateRotation);
+        }
     }
 
     private void AddSpawnMarker(GameObject parent, SpawnSpot spot, MapLayer[] layers, float zoom, float rotation)
     {
         var marker = UIUtils.CreateUIGameObject(parent, $"Spawn {spot.Label}");
         var rect = marker.GetRectTransform();
-        rect.anchoredPosition = MathUtils.ConvertToMapPosition(spot.Position);
+        rect.anchoredPosition = MapDefCatalog.MapPosition(spot.Position);
         rect.sizeDelta = MarkerSize;
         rect.localScale = Vector3.one / zoom;
         rect.localRotation = Quaternion.Euler(0f, 0f, -rotation);
@@ -324,7 +328,7 @@ public class SpawnPickerWindow : InputNode
         AddButton(panel, "BACK", 30f, Close);
     }
 
-    private void AddButton(GameObject parent, string text, float bottom, UnityAction onClick)
+    private void AddButton(GameObject parent, string text, float bottom, Action onClick)
     {
         var buttonObject = Instantiate(_ownerButton.gameObject, parent.transform, false);
         buttonObject.name = text;
@@ -390,7 +394,10 @@ public class SpawnPickerWindow : InputNode
             var layer = layers[index];
             layer.gameObject.SetActive(true);
             layer.transform.SetAsLastSibling();
-            layer.GetComponent<Graphic>().color = new Color(1f, 1f, 1f, layer.IsOnDefaultLevel ? 1f : OtherLevelAlpha);
+            // DynamicMaps 1.4 creates SVG child images in LateUpdate. The group
+            // covers those images and the raster layers created immediately.
+            if (!layer.IsOnDefaultLevel)
+                layer.gameObject.AddComponent<CanvasGroup>().alpha = OtherLevelAlpha;
         }
     }
 
@@ -448,9 +455,14 @@ public class SpawnPickerWindow : InputNode
 
     private void Next()
     {
+        var advance = _onNext;
+        if (advance == null)
+            return;
+
+        _onNext = null;
         SpawnChoiceStore.Set(_location.Id, _side, _selected?.Spot);
         Close();
-        _onNext?.Invoke();
+        advance();
     }
 
     private void Close() => Destroy(gameObject);
@@ -497,7 +509,7 @@ public class SpawnPickerWindow : InputNode
         return GetDefaultBlockResult(command);
     }
 
-    public override void TranslateAxes(ref float[] axes)
+    public override void TranslateAxes(ref Il2CppStructArray<float> axes)
     {
     }
 

@@ -7,7 +7,7 @@ namespace Liquidwarp.Infil.Tests;
 
 public sealed class PluginDependencyTests
 {
-    [TestCase("com.SPT.custom", DependencyFlags.HardDependency)]
+    [TestCase("com.sptushonka.custom", DependencyFlags.HardDependency)]
     [TestCase("com.mpstark.dynamicmaps", DependencyFlags.HardDependency)]
     [TestCase("com.fika.core", DependencyFlags.SoftDependency)]
     [TestCase("com.lennoxp90.mapvariants", DependencyFlags.SoftDependency)]

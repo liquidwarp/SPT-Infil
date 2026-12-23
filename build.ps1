@@ -10,7 +10,9 @@ param(
 
     [switch]$PackageRelease,
 
-    [switch]$Test
+    [switch]$Test,
+
+    [switch]$TestClient
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,10 +21,10 @@ if (-not $PSBoundParameters.ContainsKey('SPTPath')) {
     $SPTPath = dotnet msbuild "$PSScriptRoot\Directory.Build.props" -getProperty:SPTPath
     if ($LASTEXITCODE -ne 0) { throw "Could not read SPTPath from MSBuild. $SPTPath" }
 }
-if (-not $SPTPath) { throw 'Pass -SPTPath or define SPTPath in SPT.4.1.local.props above the repository.' }
+if (-not $SPTPath) { throw 'Pass -SPTPath or define SPTPath in SPT.5.0.local.props above the repository.' }
 
-if (-not (Test-Path "$SPTPath\EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll")) {
-    throw "SPT not found at '$SPTPath'"
+if (-not (Test-Path "$SPTPath\BepInEx\interop\Assembly-CSharp.dll")) {
+    throw "SPT 5.0 client interop assemblies not found at '$SPTPath'"
 }
 $SPTPath = (Resolve-Path -LiteralPath $SPTPath).Path
 
@@ -43,13 +45,12 @@ $buildArgs = @(
 dotnet build @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
 
-if ($Test) {
+if ($Test -or $TestClient) {
     # The solution build above already compiled and checked the plugin.
-    dotnet test "$PSScriptRoot\Tests\Infil.Tests.csproj" -c $Configuration "-p:SPTPath=$SPTPath" -p:BuildProjectReferences=false
+    dotnet test "$PSScriptRoot\Tests\Infil.Tests.csproj" -c $Configuration "-p:SPTPath=$SPTPath" -p:BuildProjectReferences=false --filter "TestCategory!=Client"
     if ($LASTEXITCODE -ne 0) { throw "Infil tests failed ($LASTEXITCODE)" }
+}
 
-    # The game's HarmonyX needs the desktop CLR for its method lookup.
-    $clientAssembly = Join-Path $PSScriptRoot "bin\$Configuration\netstandard2.1\Liquidwarp-Infil.dll"
-    powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot\Tests\Test-PatchTargets.ps1" -SPTPath $SPTPath -ClientAssembly $clientAssembly
-    if ($LASTEXITCODE -ne 0) { throw "Patch target checks failed ($LASTEXITCODE)" }
+if ($TestClient) {
+    & "$PSScriptRoot\Tests\Invoke-ClientTests.ps1" -SPTPath $SPTPath -Configuration $Configuration
 }

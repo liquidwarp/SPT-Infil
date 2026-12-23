@@ -1,46 +1,66 @@
 using System;
 using System.Reflection;
-using System.Threading.Tasks;
-using DynamicMaps.Data;
 using EFT;
-using EFT.UI.Matchmaker;
+using EFT.UI;
 using HarmonyLib;
 using JsonType;
 using Liquidwarp.Infil.Map;
 using Liquidwarp.Infil.Spawn;
 using Liquidwarp.Infil.UI;
-using SPT.Reflection.Patching;
-using Controller = EFT.UI.Matchmaker.MatchMakerSelectionLocationScreen.SelectionLocationScreenController;
+using SPTushonka.Reflection.Patching;
+using LocationScreen = EFT.UI.Matchmaker.MatchMakerSelectionLocationScreen;
 
 namespace Liquidwarp.Infil.Patches;
 
-public class AdvanceScreenPatch(bool ready) : ModulePatch
+// On EFT 48982 the button listeners invoke the delegates inline. Patching the
+// shared controller methods misses the clicks and intercepts unrelated screens.
+public class AdvanceScreenPatch : ModulePatch
 {
-    // Harmony keys patches by MethodInfo: reached through Controller, this method would get a detour apart from MapVariants' and override it
     protected override MethodBase GetTargetMethod() =>
-        AccessTools.Method(typeof(Controller), ready ? nameof(Controller.ShowReadyScreen) : nameof(Controller.ShowNextScreen))?.GetDeclaredMember();
+        AccessTools.DeclaredMethod(typeof(LocationScreen), nameof(LocationScreen._Awake_b__33_0));
 
     [PatchPrefix]
     [HarmonyPriority(Priority.Low)]
-    public static bool Prefix(object __instance, bool __runOriginal, MethodBase __originalMethod) =>
-        LocationScreenAdvance.Intercept(__instance, __runOriginal, ready: __originalMethod.Name == nameof(Controller.ShowReadyScreen));
+    public static bool Prefix(LocationScreen __instance, bool __runOriginal) =>
+        LocationScreenAdvance.Intercept(__instance, __runOriginal, ready: false);
 }
 
-public static class LocationScreenAdvance
+public class ReadyScreenPatch : ModulePatch
 {
-    // The patched method is shared by every screen controller of the sequence: __instance may be another one
-    public static bool Intercept(object instance, bool runOriginal, bool ready)
+    protected override MethodBase GetTargetMethod() =>
+        AccessTools.DeclaredMethod(typeof(LocationScreen), nameof(LocationScreen._Awake_b__33_2));
+
+    [PatchPrefix]
+    [HarmonyPriority(Priority.Low)]
+    public static bool Prefix(LocationScreen __instance, bool __runOriginal) =>
+        LocationScreenAdvance.Intercept(__instance, __runOriginal, ready: true);
+}
+
+internal static class LocationScreenAdvance
+{
+    internal static bool Intercept(LocationScreen screen, bool runOriginal, bool ready)
     {
-        if (instance is not Controller controller || !runOriginal)
+        if (!runOriginal)
             return true;
 
         try
         {
-            var location = controller.Screen.SelectedLocation;
-            if (location == null)
+            if (SpawnPickerWindow.IsOpen)
+                return false;
+
+            var controller = screen.ScreenController;
+            var location = screen.SelectedLocation;
+            if (controller == null || location == null || controller.RaidSettings.isInTransition)
+            {
+                SpawnChoiceStore.Clear();
+                return true;
+            }
+
+            var callback = ready ? controller.OnShowReadyScreenField : controller.OnShowNextScreenField;
+            if (callback == null)
                 return true;
 
-            Offer(controller, location, ready);
+            Offer(screen, controller, location, ready ? screen._readyButton : screen._acceptButton, callback.Invoke);
             return false;
         }
         catch (Exception ex)
@@ -51,18 +71,18 @@ public static class LocationScreenAdvance
         }
     }
 
-    private static async void Offer(Controller controller, LocationSettings.Location location, bool ready)
+    private static async void Offer(LocationScreen screen, LocationScreen.SelectionLocationScreenController controller,
+        LocationSettings.Location location, DefaultUIButton owner, Action advance)
     {
-        // The original only invokes this, and calling it directly keeps MapVariants from prompting again
-        Action advance = () => (ready ? controller._onShowReadyScreen : controller._onShowNextScreen)?.Invoke();
-
         string fallback;
         try
         {
-            var opening = TryOpenPicker(controller, location, advance);
-            if (!opening.IsCompleted)
-                SpawnPickerWindow.OpenCover(controller.Screen, controller.Screen._acceptButton);
-            fallback = await opening;
+            SpawnPickerWindow.OpenCover(screen, owner);
+            var data = await ServerLocations.Fetch(location._Id);
+            if (!StillSelected())
+                return;
+
+            fallback = data == null ? $"The server sent no data for {location.Id}" : OpenPicker(screen, location, data, owner, advance);
         }
         catch (Exception ex)
         {
@@ -81,42 +101,32 @@ public static class LocationScreenAdvance
         Plugin.LogSource.LogInfo($"{fallback}, using default spawns");
         try
         {
-            advance();
+            if (StillSelected())
+                advance();
         }
         catch (Exception ex)
         {
             Plugin.LogSource.LogError($"Could not advance from the location screen: {ex}");
         }
+
+        bool StillSelected() => screen != null && screen.isActiveAndEnabled &&
+            screen.ScreenController?.Pointer == controller.Pointer && screen.SelectedLocation?.Pointer == location.Pointer;
     }
 
-    private static async Task<string> TryOpenPicker(Controller controller, LocationSettings.Location location, Action advance)
+    internal static string OpenPicker(LocationScreen screen, LocationSettings.Location location, SpawnLocation data, DefaultUIButton owner, Action advance)
     {
-        var locationId = location.Id;
-        if (controller.RaidSettings.isInTransition)
-            return $"{locationId} is reached by transit";
-
-        // The spawn points cached at login may be stale, such as another MapVariants variant's
-        location = await ServerLocations.Fetch(location._Id);
-        if (location == null)
-            return $"The server sent no data for {locationId}";
-
-        object mapDef = MapDefCatalog.Find(locationId);
-        if (mapDef == null)
-            return $"No DynamicMaps map for {locationId}";
-
-        return OpenPicker(controller, location, (MapDef)mapDef, advance);
-    }
-
-    internal static string OpenPicker(Controller controller, LocationSettings.Location location, MapDef mapDef, Action advance)
-    {
-        var screen = controller.Screen;
+        var controller = screen.ScreenController;
         var side = controller.RaidSettings.Side;
         var playerSide = side == ESideType.Savage ? EPlayerSide.Savage : controller.Session.Profile.Info.Side;
-        var spots = SpawnSpots.For(location, playerSide, mapDef);
+        var spots = SpawnSpots.For(data, playerSide);
         if (spots.Count == 0)
-            return $"No {playerSide} spawn point on {location.Id}";
+            return $"No {playerSide} spawn point on {data.Id}";
 
-        SpawnPickerWindow.Open(mapDef, location, spots, side, screen, screen._acceptButton, advance);
+        var map = MapDefCatalog.Find(location.Id);
+        if (map == null)
+            return $"No DynamicMaps map for {location.Id}";
+
+        SpawnPickerWindow.Open(map, location, spots, side, screen, owner, advance);
         return null;
     }
 }

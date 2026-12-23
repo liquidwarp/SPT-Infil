@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using BepInEx.Logging;
 using EFT;
 using Liquidwarp.Infil.Patches;
@@ -50,14 +49,19 @@ public sealed class SpawnChoiceTests
         Assert.That(SpawnChoiceStore.Unreached, Is.Null);
     }
 
+    // BepInEx skips interpolated strings when no listener wants the level.
+    private sealed class Listener : ILogListener
+    {
+        public LogLevel LogLevelFilter => LogLevel.All;
+        public void LogEvent(object sender, LogEventArgs args) { }
+        public void Dispose() { }
+    }
+
     [TestCase("Sandbox", false, LogLevel.Warning)]
     [TestCase("Woods", false, LogLevel.Info)]
     [TestCase("Sandbox_high", true, LogLevel.None)]
     public void RaidStartClearsTheChoiceAndReportsAnUnappliedChoiceOnlyOnce(string raidMap, bool reached, LogLevel expected)
     {
-        // Only the location ID is needed from the Unity world at this stage.
-        var world = (GameWorld)RuntimeHelpers.GetUninitializedObject(typeof(ClientLocalGameWorld));
-        world.LocationId = raidMap;
         var spot = new SpawnSpot { Label = "#4" };
         SpawnChoiceStore.Set("Sandbox_high", ESideType.Pmc, spot);
         if (reached)
@@ -66,16 +70,19 @@ public sealed class SpawnChoiceTests
         var messages = new List<LogEventArgs>();
         using var log = new ManualLogSource(nameof(SpawnChoiceTests));
         log.LogEvent += (_, message) => messages.Add(message);
+        using var listener = new Listener();
+        Logger.Listeners.Add(listener);
         var previousLog = Plugin.LogSource;
         try
         {
             Plugin.LogSource = log;
-            RaidStartedPatch.Postfix(world);
-            RaidStartedPatch.Postfix(world);
+            RaidStartedPatch.ClearChoice(raidMap);
+            RaidStartedPatch.ClearChoice(raidMap);
         }
         finally
         {
             Plugin.LogSource = previousLog;
+            Logger.Listeners.Remove(listener);
         }
 
         Assert.That(SpawnChoiceStore.Get("Sandbox_high", ESideType.Pmc), Is.Null);

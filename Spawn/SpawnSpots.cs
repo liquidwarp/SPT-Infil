@@ -1,13 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using DynamicMaps.Data;
-using DynamicMaps.Utils;
 using EFT;
 using EFT.Game.Spawning;
-using JsonType;
-using Liquidwarp.Infil.Map;
-using UnityEngine;
+using Vector3 = System.Numerics.Vector3;
 
 namespace Liquidwarp.Infil.Spawn;
 
@@ -37,32 +32,42 @@ public static class SpawnSpots
         ["Sandbox_high"] = 100f,
     };
 
-    public static List<SpawnSpot> For(LocationSettings.Location location, EPlayerSide side, MapDef mapDef)
+    internal static List<SpawnSpot> For(SpawnLocation location, EPlayerSide side)
     {
         var maxSpread = MaxSpreadByLocation.TryGetValue(location.Id, out var spread) ? spread : DefaultMaxSpread;
-        return Build(location.SpawnPointParams ?? [], side, mapDef, maxSpread);
-    }
+        var ids = new List<string>();
+        var positions = new List<Vector3>();
+        if (location.SpawnPointParams != null)
+        {
+            foreach (var point in location.SpawnPointParams)
+            {
+                if ((point.Categories & ESpawnCategoryMask.Player) == 0 ||
+                    (point.Sides & (EPlayerSideMask)side) == 0 ||
+                    point.Position is not { } position || string.IsNullOrEmpty(point.Id))
+                    continue;
 
-    private static List<SpawnSpot> Build(SpawnPointParams[] source, EPlayerSide side, MapDef mapDef, float maxSpread)
-    {
-        var points = source
-            .Where(point => point.Categories.ContainPlayerCategory() && point.Sides.Contain(side) && point.Position != null)
-            .ToList();
-        var positions = points.Select(point => (Vector3)point.Position).ToList();
+                ids.Add(point.Id);
+                positions.Add(position);
+            }
+        }
 
         var spots = new List<SpawnSpot>();
         foreach (var members in Cluster(positions, maxSpread))
         {
-            var memberPositions = members.Select(i => positions[i]).ToList();
-            var position = memberPositions.Aggregate(Vector3.zero, (sum, p) => sum + p) / memberPositions.Count;
-            spots.Add(new SpawnSpot
+            var spot = new SpawnSpot
             {
                 Label = $"#{spots.Count + 1}",
-                Position = position,
-                Where = mapDef != null ? MapDefCatalog.DescribeWhere(mapDef, MathUtils.ConvertToMapPosition(position)) : null,
-                PointIds = new HashSet<string>(members.Select(i => points[i].Id)),
-                PointPositions = memberPositions,
-            });
+                PointIds = new HashSet<string>(members.Count),
+                PointPositions = new List<Vector3>(members.Count),
+            };
+            foreach (var index in members)
+            {
+                spot.PointIds.Add(ids[index]);
+                spot.PointPositions.Add(positions[index]);
+                spot.Position += positions[index];
+            }
+            spot.Position /= members.Count;
+            spots.Add(spot);
         }
 
         return spots;
@@ -72,14 +77,21 @@ public static class SpawnSpots
     private static List<List<int>> Cluster(List<Vector3> positions, float maxSpread)
     {
         var count = positions.Count;
-        var clusters = positions.Select((_, i) => new List<int> { i }).ToList();
+        var clusters = new List<List<int>>(count);
         var distances = new float[count, count];
         for (var i = 0; i < count; i++)
             for (var j = i + 1; j < count; j++)
                 distances[i, j] = distances[j, i] = HorizontalDistance(positions[i], positions[j]);
 
-        var active = Enumerable.Repeat(true, count).ToArray();
-        var nearest = Enumerable.Range(0, count).Select(i => Nearest(distances, active, i)).ToArray();
+        var active = new bool[count];
+        Array.Fill(active, true);
+        var nearest = new int[count];
+        for (var i = 0; i < count; i++)
+        {
+            clusters.Add([i]);
+            nearest[i] = Nearest(distances, active, i);
+        }
+
         while (true)
         {
             var (survivor, absorbed) = ClosestPair(distances, active, nearest);
@@ -90,7 +102,7 @@ public static class SpawnSpots
             active[absorbed] = false;
             for (var k = 0; k < count; k++)
                 if (active[k] && k != survivor)
-                    distances[survivor, k] = distances[k, survivor] = Mathf.Max(distances[survivor, k], distances[absorbed, k]);
+                    distances[survivor, k] = distances[k, survivor] = MathF.Max(distances[survivor, k], distances[absorbed, k]);
 
             // Merging never reduces a distance, so other nearest neighbors stay valid.
             for (var k = 0; k < count; k++)
@@ -98,7 +110,10 @@ public static class SpawnSpots
                     nearest[k] = Nearest(distances, active, k);
         }
 
-        return Enumerable.Range(0, count).Where(i => active[i]).Select(i => clusters[i]).ToList();
+        for (var i = count - 1; i >= 0; i--)
+            if (!active[i])
+                clusters.RemoveAt(i);
+        return clusters;
     }
 
     private static (int Survivor, int Absorbed) ClosestPair(float[,] distances, bool[] active, int[] nearest)
@@ -127,5 +142,5 @@ public static class SpawnSpots
         return nearest;
     }
 
-    private static float HorizontalDistance(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
+    private static float HorizontalDistance(Vector3 a, Vector3 b) => new System.Numerics.Vector2(a.X - b.X, a.Z - b.Z).Length();
 }

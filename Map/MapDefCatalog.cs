@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Comfort.Common;
 using DynamicMaps.Data;
 using DynamicMaps.UI.Components;
@@ -49,7 +48,11 @@ public static class MapDefCatalog
         }
 
         var map = selected as MapDef;
-        return map != null && dropdown.GetMapDefs().Contains(map) ? map : null;
+        if (map != null)
+            foreach (var definition in dropdown.GetMapDefs())
+                if (definition == map)
+                    return map;
+        return null;
     }
 
     private static readonly string[] Directions = ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"];
@@ -101,7 +104,10 @@ public static class MapDefCatalog
         return Directions[(sector % 8 + 8) % 8];
     }
 
-    internal static string DescribeLevels(MapLayer[] layers, List<Vector3> positions)
+    internal static Vector3 MapPosition(System.Numerics.Vector3 world) =>
+        MathUtils.ConvertToMapPosition(new Vector3(world.X, world.Y, world.Z));
+
+    internal static string DescribeLevels(MapLayer[] layers, List<System.Numerics.Vector3> positions)
     {
         if (layers.Length == 0)
             return null;
@@ -120,7 +126,7 @@ public static class MapDefCatalog
         var others = 0;
         foreach (var position in positions)
         {
-            var layer = FindLayer(layers, MathUtils.ConvertToMapPosition(position), defaultLayer);
+            var layer = FindLayer(layers, MapPosition(position), defaultLayer);
             if (layer == null)
                 others++;
             else
@@ -134,7 +140,7 @@ public static class MapDefCatalog
             lines.Add((int.MaxValue, $"Other: {others}"));
         lines.Sort();
 
-        return string.Join("\n", lines.Select(line => line.Text));
+        return string.Join("\n", lines.ConvertAll(line => line.Text));
     }
 
     internal static MapLayer FindLayer(MapLayer[] layers, Vector3 position, MapLayer defaultLayer = null)
