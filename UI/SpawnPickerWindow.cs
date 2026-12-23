@@ -196,7 +196,8 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         foreach (var label in map.GetComponentsInChildren<MapLabel>(true))
             label.GetRectTransform().localScale = Vector3.one / zoom;
 
-        var layers = map.GetComponentsInChildren<MapLayer>(true);
+        // Convert the IL2CPP array once so each spawn marker reuses the same managed array.
+        MapLayer[] layers = map.GetComponentsInChildren<MapLayer>(true);
         ShowAllLevels(layers);
 
         // Dims the map and its labels, under our markers; the mask clips it to the map area
