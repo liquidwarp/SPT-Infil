@@ -1,58 +1,17 @@
-using System;
 using System.Collections.Generic;
-using Comfort.Common;
 using DynamicMaps.Data;
 using DynamicMaps.UI.Components;
-using DynamicMaps.UI.Controls;
 using DynamicMaps.Utils;
-using EFT.UI;
 using UnityEngine;
 
 namespace Liquidwarp.Infil.Map;
 
 public static class MapDefCatalog
 {
-    // The map DynamicMaps shows in raid for this location
     public static MapDef Find(string locationId)
     {
-        var plugin = DynamicMaps.Plugin.Instance;
-        if (locationId == null || plugin == null)
-            return null;
-
-        var mapScreen = plugin.Map;
-        if (mapScreen == null)
-            return null;
-
-        var dropdown = mapScreen.GetComponentInChildren<MapSelectDropdown>(true);
-        if (dropdown == null)
-            return null;
-
-        var screen = mapScreen.transform;
-        var parent = screen.parent;
-        var wasActive = mapScreen.gameObject.activeSelf;
-        screen.SetParent(Singleton<CommonUI>.Instance.transform, false);
-        mapScreen.gameObject.SetActive(true);
-
-        object selected = null;
-        Action<MapDef> capture = mapDef => selected = mapDef;
-        dropdown.OnMapSelected += capture;
-        try
-        {
-            dropdown.LoadPreferredMap(locationId);
-        }
-        finally
-        {
-            dropdown.OnMapSelected -= capture;
-            mapScreen.gameObject.SetActive(wasActive);
-            screen.SetParent(parent, false);
-        }
-
-        var map = selected as MapDef;
-        if (map != null)
-            foreach (var definition in dropdown.GetMapDefs())
-                if (definition == map)
-                    return map;
-        return null;
+        var mapScreen = DynamicMaps.Plugin.Instance?.Map;
+        return mapScreen == null ? null : mapScreen.GetPreferredMapDef(locationId);
     }
 
     private static readonly string[] Directions = ["east", "north-east", "north", "north-west", "west", "south-west", "south", "south-east"];
