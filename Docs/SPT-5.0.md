@@ -31,6 +31,7 @@ Infil resolves both spawn targets with `GetInterfaceMap` on `SpawnSystem`. Keep 
 ## Implementation notes
 
 - Keep the fresh `/client/locations` request. The server keys the response by each location’s `_Id`. Infil reads the selected map with managed JSON on a worker, then resumes on Unity’s main thread. The game’s cached location supplies the displayed name.
+- Each request has its own loading cover. A late reply after unload or a newer request cannot open a picker or close the newer cover. Unloading also releases the generated marker sprites and textures.
 - DynamicMaps 1.4 creates SVG child images during `LateUpdate`. A `CanvasGroup` on each non-default layer applies the same transparency to those children and to raster maps.
 
 ## Fika 5.0

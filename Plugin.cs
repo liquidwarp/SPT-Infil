@@ -53,8 +53,7 @@ public class Plugin : BasePlugin
             FikaClientSpawnPatch.Enabled = false;
         }
         _patches.DisablePatches();
-        SpawnPickerWindow.CloseOpen();
-        SpawnPickerWindow.CloseCover();
+        SpawnPickerWindow.Unload();
         ConfirmationScreenPatch.RemoveText();
         Spawn.SpawnChoiceStore.Clear();
         return true;

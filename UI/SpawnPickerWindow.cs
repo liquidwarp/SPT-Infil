@@ -41,7 +41,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private static readonly Color MarkerColor = new(0.30f, 0.75f, 1.00f);
 
     private static SpawnPickerWindow _instance;
-    private static GameObject _cover;
+    internal static GameObject CurrentCover { get; private set; }
     private static Sprite _dotSprite;
     private static Sprite _ringSprite;
 
@@ -64,7 +64,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         public string Levels;
     }
 
-    internal static bool IsOpen => _instance != null || _cover != null;
+    internal static bool IsOpen => _instance != null || CurrentCover != null;
 
     public static void Open(MapDef mapDef, LocationSettings.Location location, List<SpawnSpot> spots, ESideType side, InputNode screen, DefaultUIButton ownerButton, Action onNext)
     {
@@ -94,27 +94,43 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     public static void CloseOpen()
     {
         if (_instance != null)
-            Destroy(_instance.gameObject);
+            _instance.Close();
     }
 
     public static void OpenCover(InputNode screen, DefaultUIButton ownerButton)
     {
         CloseCover();
-        _cover = CreateCanvas("InfilCover");
-        var cover = _cover.AddComponent<Cover>();
+        CurrentCover = CreateCanvas("InfilCover");
+        var cover = CurrentCover.AddComponent<Cover>();
         cover.Screen = screen;
         screen.Add(cover);
 
-        var text = CreateText(CreateBackground(_cover), "Loading", HeaderFont(ownerButton), 24f, FontStyles.Normal);
+        var text = CreateText(CreateBackground(CurrentCover), "Loading", HeaderFont(ownerButton), 24f, FontStyles.Normal);
         text.text = "LOADING SPAWN POINTS...";
         text.rectTransform.sizeDelta = new Vector2(800f, 100f);
     }
 
     public static void CloseCover()
     {
-        if (_cover != null)
-            Destroy(_cover);
-        _cover = null;
+        if (CurrentCover != null)
+            Destroy(CurrentCover);
+        CurrentCover = null;
+    }
+
+    internal static void Unload()
+    {
+        CloseOpen();
+        CloseCover();
+        ReleaseSprite(ref _dotSprite);
+        ReleaseSprite(ref _ringSprite);
+
+        static void ReleaseSprite(ref Sprite sprite)
+        {
+            if (sprite == null) return;
+            Destroy(sprite.texture);
+            Destroy(sprite);
+            sprite = null;
+        }
     }
 
     private class Cover(IntPtr pointer) : InputNode(pointer)
@@ -466,7 +482,13 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         advance();
     }
 
-    private void Close() => Destroy(gameObject);
+    private void Close()
+    {
+        // Destroy runs at the end of the frame. Ignore any further clicks now.
+        _onNext = null;
+        gameObject.SetActive(false);
+        Destroy(gameObject);
+    }
 
     private void Update()
     {

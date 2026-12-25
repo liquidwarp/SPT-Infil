@@ -5,12 +5,52 @@ using System.Text.Json;
 using EFT;
 using EFT.Game.Spawning;
 using Liquidwarp.Infil.Spawn;
+using Liquidwarp.Infil.Patches;
 using NUnit.Framework;
 
 namespace Liquidwarp.Infil.Tests;
 
 public sealed class ServerLocationsTests
 {
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task LateReplyCannotReopenPickerOrDismissAnotherRequest(bool replaced, bool failed)
+    {
+        var pending = new TaskCompletionSource<SpawnLocation>();
+        object cover = null;
+        int shows = 0, closes = 0;
+        var request = LocationScreenAdvance.LoadPicker(() => cover = new object(), () => cover,
+            () => { closes++; cover = null; }, () => pending.Task, _ => { shows++; return "fallback"; });
+        Assert.That(cover, Is.Not.Null);
+        Assert.That(request.IsCompleted, Is.False);
+
+        var replacement = replaced ? new object() : null;
+        cover = replacement;
+        if (failed) pending.SetException(new IOException("Late response"));
+        else pending.SetResult(new SpawnLocation("Woods", []));
+
+        Assert.That(await request, Is.Null, "A stale response must not advance to default spawns.");
+        Assert.That(shows, Is.Zero);
+        Assert.That(closes, Is.Zero);
+        Assert.That(cover, Is.SameAs(replacement));
+    }
+
+    [Test]
+    public async Task CurrentReplyShowsPickerBeforeClosingItsOwnCover()
+    {
+        object cover = null;
+        var location = new SpawnLocation("Woods", []);
+        var pending = new TaskCompletionSource<SpawnLocation>();
+        var events = new List<string>();
+        var request = LocationScreenAdvance.LoadPicker(() => cover = new object(), () => cover,
+            () => events.Add("close"), () => pending.Task, data => { events.Add(data.Id); return null; });
+        pending.SetResult(location);
+        Assert.That(await request, Is.Null);
+        Assert.That(events, Is.EqualTo(new[] { "Woods", "close" }));
+    }
+
     [Test]
     public void ExtractUsesTheServerKeyAndDeserializesOnlyTheSelectedLocation()
     {

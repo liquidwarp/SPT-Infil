@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using System.Threading.Tasks;
 using EFT;
 using EFT.UI;
 using HarmonyLib;
@@ -74,24 +75,14 @@ internal static class LocationScreenAdvance
     private static async void Offer(LocationScreen screen, LocationScreen.SelectionLocationScreenController controller,
         LocationSettings.Location location, DefaultUIButton owner, Action advance)
     {
-        string fallback;
-        try
-        {
-            SpawnPickerWindow.OpenCover(screen, owner);
-            var data = await ServerLocations.Fetch(location._Id);
-            if (!StillSelected())
-                return;
+        var fallback = await LoadPicker(
+            () => SpawnPickerWindow.OpenCover(screen, owner), () => SpawnPickerWindow.CurrentCover,
+            SpawnPickerWindow.CloseCover, () => ServerLocations.Fetch(location._Id), Show);
 
-            fallback = data == null ? $"The server sent no data for {location.Id}" : OpenPicker(screen, location, data, owner, advance);
-        }
-        catch (Exception ex)
+        string Show(SpawnLocation data)
         {
-            Plugin.LogSource.LogError($"Could not open the spawn picker: {ex}");
-            fallback = "The spawn picker failed";
-        }
-        finally
-        {
-            SpawnPickerWindow.CloseCover();
+            if (!StillSelected()) return null;
+            return data == null ? $"The server sent no data for {location.Id}" : OpenPicker(screen, location, data, owner, advance);
         }
 
         if (fallback == null)
@@ -111,6 +102,31 @@ internal static class LocationScreenAdvance
 
         bool StillSelected() => screen != null && screen.isActiveAndEnabled &&
             screen.ScreenController?.Pointer == controller.Pointer && screen.SelectedLocation?.Pointer == location.Pointer;
+    }
+
+    // The request owns only the cover it opened. A null result suppresses fallback navigation.
+    internal static async Task<string> LoadPicker(Action openCover, Func<object> currentCover, Action closeCover,
+        Func<Task<SpawnLocation>> fetch, Func<SpawnLocation, string> show)
+    {
+        object cover = null;
+        bool Superseded() => cover is not null && !ReferenceEquals(cover, currentCover());
+        try
+        {
+            openCover();
+            cover = currentCover();
+            var data = await fetch();
+            return Superseded() ? null : show(data);
+        }
+        catch (Exception ex)
+        {
+            if (Superseded()) return null;
+            Plugin.LogSource.LogError($"Could not open the spawn picker: {ex}");
+            return "The spawn picker failed";
+        }
+        finally
+        {
+            if (!Superseded()) closeCover();
+        }
     }
 
     internal static string OpenPicker(LocationScreen screen, LocationSettings.Location location, SpawnLocation data, DefaultUIButton owner, Action advance)
