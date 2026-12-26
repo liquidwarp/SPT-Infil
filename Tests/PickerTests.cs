@@ -7,6 +7,7 @@ using EFT.UI.Matchmaker;
 using JsonType;
 using Liquidwarp.Infil.Patches;
 using Liquidwarp.Infil.Spawn;
+using Liquidwarp.Infil.UI;
 using NUnit.Framework;
 using Controller = EFT.UI.Matchmaker.MatchMakerSelectionLocationScreen.SelectionLocationScreenController;
 
@@ -46,6 +47,15 @@ public sealed class PickerTests
         {
             UI.SpawnPickerWindow.OpenCover(screen, button);
             Assert.That(UI.SpawnPickerWindow.IsOpen, Is.True);
+            var oldRoot = SpawnPickerWindow.CurrentCover;
+            var oldNode = oldRoot.GetComponent<EFT.InputSystem.InputNode>();
+            SpawnPickerWindow.OpenCover(screen, button);
+            var replacement = SpawnPickerWindow.CurrentCover;
+            UnityEngine.Object.DestroyImmediate(oldRoot);
+            Assert.That(SpawnPickerWindow.CurrentCover, Is.SameAs(replacement));
+            Assert.That(oldNode.GetType().GetField("Screen").GetValue(oldNode), Is.Null);
+            UnityEngine.Object.DestroyImmediate(replacement);
+            Assert.That(SpawnPickerWindow.CurrentCover, Is.Null);
         }
         finally
         {
@@ -84,8 +94,37 @@ public sealed class PickerTests
         var confirm = typeof(UI.SpawnPickerWindow).GetMethod("Next", flags);
         confirm.Invoke(picker, null);
         confirm.Invoke(picker, null); // Unity destroys the picker at the end of the frame.
+        marker.GetComponent<EFT.UI.ClickTrigger>().OnPointerClick(click);
+        foreach (var field in new[] { "_location", "_ownerButton", "_infoText", "_onNext", "_markers", "_pulse" })
+            Assert.That(typeof(SpawnPickerWindow).GetField(field, flags).GetValue(picker), Is.Null, field);
         Assert.That(SpawnChoiceStore.Get(location.Id, ESideType.Pmc), Is.SameAs(spots[0]));
         Assert.That(calls, Is.EqualTo(1));
+    }
+
+    [TestCase(false, 128)]
+    [TestCase(true, 256)]
+    public void MarkerPixelsMatchOriginalFalloffWithoutManagedAllocations(bool ring, int size)
+    {
+        var pixels = new UnityEngine.Color[size * size];
+        MarkerPixels.Fill(pixels, ring);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        MarkerPixels.Fill(pixels, ring);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(allocated, Is.Zero);
+
+        var center = (size - 1) / 2f;
+        for (var y = 0; y < size; y++)
+        for (var x = 0; x < size; x++)
+        {
+            var radius = new System.Numerics.Vector2(x - center, y - center).Length();
+            var white = ring ? 1f : Math.Clamp(24.5f - radius, 0f, 1f);
+            var opacity = ring
+                ? Math.Clamp(6.5f - Math.Abs(radius - 118f), 0f, 1f)
+                : float.Lerp(0.6f, 1f, white) * Math.Clamp(28.5f - radius, 0f, 1f);
+            var pixel = pixels[y * size + x];
+            if (pixel.r != white || pixel.g != white || pixel.b != white || Math.Abs(pixel.a - opacity) > 0.000001f)
+                Assert.Fail($"Incorrect marker pixel at ({x}, {y})");
+        }
     }
 
     [Category("Client")]

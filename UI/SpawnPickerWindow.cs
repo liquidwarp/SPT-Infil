@@ -31,10 +31,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private static readonly Vector2 SelectedMarkerSize = new(80f, 80f);
     private static readonly Vector2 PulseSize = new(128f, 128f);
     private const float PulsePeriod = 1.4f;
-    private const int DotTextureSize = 128;
-    private const float DotFillRadius = 24f;
-    private const float DotEdgeRadius = 28f;
-    private const float DotRadius = DotEdgeRadius / DotTextureSize;
+    private const float DotRadius = MarkerPixels.DotEdgeRadius / MarkerPixels.DotSize;
     private const float MapDim = 0.5f;
     private const float OtherLevelAlpha = 0.4f;
 
@@ -45,7 +42,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private static Sprite _dotSprite;
     private static Sprite _ringSprite;
 
-    private readonly List<SpawnMarker> _markers = [];
+    private SpawnMarker[] _markers;
     private Image _pulse;
     private float _pulseStart;
     private LocationSettings.Location _location;
@@ -54,15 +51,9 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private Action _onNext;
     private InputNode _screen;
     private TextMeshProUGUI _infoText;
-    private SpawnMarker _selected;
+    private int _selected = -1;
 
-    private class SpawnMarker
-    {
-        public SpawnSpot Spot;
-        public Transform Marker;
-        public Image Image;
-        public string Levels;
-    }
+    private readonly record struct SpawnMarker(SpawnSpot Spot, Transform Marker, Image Image, string Levels);
 
     internal static bool IsOpen => _instance != null || CurrentCover != null;
 
@@ -71,22 +62,25 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         CloseOpen();
 
         var root = CreateCanvas("InfilPicker");
+        SpawnPickerWindow picker = null;
         try
         {
-            _instance = root.AddComponent<SpawnPickerWindow>();
-            _instance._location = location;
-            _instance._side = side;
-            _instance._ownerButton = ownerButton;
-            _instance._onNext = onNext;
+            picker = root.AddComponent<SpawnPickerWindow>();
+            _instance = picker;
+            picker._location = location;
+            picker._side = side;
+            picker._ownerButton = ownerButton;
+            picker._onNext = onNext;
 
             // Child nodes see Escape before the location screen does.
-            _instance._screen = screen;
-            screen.Add(_instance);
-            _instance.Build(mapDef, spots);
+            picker._screen = screen;
+            screen.Add(picker);
+            picker.Build(mapDef, spots);
         }
         catch
         {
-            Destroy(root);
+            if (picker != null) picker.Close();
+            else Destroy(root);
             throw;
         }
     }
@@ -147,8 +141,12 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
 
         private void OnDestroy()
         {
-            if (Screen != null)
-                Screen.Remove(this);
+            var screen = Screen;
+            Screen = null;
+            if (CurrentCover == gameObject)
+                CurrentCover = null;
+            if (screen != null)
+                screen.Remove(this);
         }
     }
 
@@ -188,7 +186,16 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         BuildPanel(background);
 
         var chosen = SpawnChoiceStore.Get(_location.Id, _side);
-        Select(chosen != null ? _markers.Find(marker => marker.Spot.PointIds.SetEquals(chosen.PointIds)) : null);
+        if (chosen != null)
+        {
+            for (var i = 0; i < _markers.Length; i++)
+                if (_markers[i].Spot.PointIds.SetEquals(chosen.PointIds))
+                {
+                    Select(i);
+                    return;
+                }
+        }
+        Select(-1);
     }
 
     private void BuildMap(GameObject parent, MapDef mapDef, List<SpawnSpot> spots)
@@ -202,8 +209,8 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         mapArea.AddComponent<Mask>();
         mapArea.AddComponent<ClickTrigger>().Init(eventData =>
         {
-            if (eventData.button == PointerEventData.InputButton.Left)
-                Select(null);
+            if (_markers != null && eventData.button == PointerEventData.InputButton.Left)
+                Select(-1);
         });
 
         var map = CreateMapOverview(mapArea, mapDef);
@@ -234,14 +241,16 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         _pulse.gameObject.AddComponent<Canvas>();
         _pulse.gameObject.SetActive(false);
 
-        foreach (var spot in spots)
+        _markers = new SpawnMarker[spots.Count];
+        for (var i = 0; i < spots.Count; i++)
         {
+            var spot = spots[i];
             spot.Where = MapDefCatalog.DescribeWhere(mapDef, MapDefCatalog.MapPosition(spot.Position));
-            AddSpawnMarker(markerContainer, spot, layers, zoom, mapDef.CoordinateRotation);
+            AddSpawnMarker(markerContainer, i, spot, layers, zoom, mapDef.CoordinateRotation);
         }
     }
 
-    private void AddSpawnMarker(GameObject parent, SpawnSpot spot, MapLayer[] layers, float zoom, float rotation)
+    private void AddSpawnMarker(GameObject parent, int index, SpawnSpot spot, MapLayer[] layers, float zoom, float rotation)
     {
         var marker = UIUtils.CreateUIGameObject(parent, $"Spawn {spot.Label}");
         var rect = marker.GetRectTransform();
@@ -268,13 +277,13 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         label.rectTransform.anchoredPosition = new Vector2(0f, MarkerSize.y / 2f - SelectedMarkerSize.y * DotRadius);
         UIUtils.TrySetTMPOutline(label);
 
-        var spawnMarker = new SpawnMarker { Spot = spot, Marker = rect, Image = image, Levels = MapDefCatalog.DescribeLevels(layers, spot.PointPositions) };
+        _markers[index] = new SpawnMarker(spot, rect, image, MapDefCatalog.DescribeLevels(layers, spot.PointPositions));
+        // A late native click retains only the index and the cleared input node.
         marker.AddComponent<ClickTrigger>().Init(eventData =>
         {
-            if (eventData.button == PointerEventData.InputButton.Left)
-                Select(spawnMarker);
+            if (_markers != null && eventData.button == PointerEventData.InputButton.Left)
+                Select(index);
         });
-        _markers.Add(spawnMarker);
     }
 
     private static GameObject CreateMapOverview(GameObject parent, MapDef mapDef)
@@ -362,42 +371,36 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         button.OnClick.AddListener(onClick);
     }
 
-    private void Select(SpawnMarker spawnMarker)
+    private void Select(int index)
     {
-        if (_selected != null)
-            SetMarkerLook(_selected, selected: false);
+        if (_selected >= 0)
+            _markers[_selected].Image.rectTransform.sizeDelta = MarkerSize;
 
-        _selected = spawnMarker;
-        _pulse.gameObject.SetActive(_selected != null);
-        if (_selected == null)
+        _selected = index;
+        _pulse.gameObject.SetActive(index >= 0);
+        if (index < 0)
         {
             _infoText.text = "<b>Default: Random spawn</b>\n\nYou spawn at a random spawn point, as usual." + GroupNote;
             return;
         }
 
-        SetMarkerLook(_selected, selected: true);
-        _selected.Marker.SetAsLastSibling();
-        _pulse.transform.SetParent(_selected.Marker, false);
+        ref readonly var selected = ref _markers[index];
+        selected.Image.rectTransform.sizeDelta = SelectedMarkerSize;
+        selected.Marker.SetAsLastSibling();
+        _pulse.transform.SetParent(selected.Marker, false);
         _pulse.transform.SetAsFirstSibling();
         _pulse.rectTransform.anchoredPosition = Vector2.zero;
         _pulseStart = Time.unscaledTime;
         UpdatePulse();
 
-        var where = _selected.Spot.Where;
-        var lines = new List<string> { $"<b>Selected: {_selected.Spot.Label}</b>" };
-        if (where != null)
-            lines.Add(char.ToUpper(where[0]) + where.Substring(1));
-
-        lines.Add("");
-        lines.Add(_selected.Levels != null
-            ? $"Possible spawn points:\n<indent=20>{_selected.Levels}</indent>"
-            : $"Possible spawn points: {_selected.Spot.PointIds.Count}");
-
-        _infoText.text = string.Join("\n", lines) + GroupNote;
+        var where = selected.Spot.Where;
+        var heading = where == null
+            ? $"<b>Selected: {selected.Spot.Label}</b>"
+            : $"<b>Selected: {selected.Spot.Label}</b>\n{char.ToUpper(where[0])}{where.AsSpan(1)}";
+        _infoText.text = selected.Levels != null
+            ? $"{heading}\n\nPossible spawn points:\n<indent=20>{selected.Levels}</indent>{GroupNote}"
+            : $"{heading}\n\nPossible spawn points: {selected.Spot.PointIds.Count}{GroupNote}";
     }
-
-    private static void SetMarkerLook(SpawnMarker spawnMarker, bool selected) =>
-        spawnMarker.Image.rectTransform.sizeDelta = selected ? SelectedMarkerSize : MarkerSize;
 
     private static void ShowAllLevels(MapLayer[] layers)
     {
@@ -421,14 +424,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private static Sprite GetDotSprite()
     {
         if (_dotSprite == null)
-        {
-            _dotSprite = CreateRoundSprite(DotTextureSize, distance =>
-            {
-                var fill = Coverage(DotFillRadius - distance);
-                var alpha = Mathf.Lerp(0.6f, 1f, fill) * Coverage(DotEdgeRadius - distance);
-                return new Color(fill, fill, fill, alpha);
-            });
-        }
+            _dotSprite = CreateRoundSprite(ring: false);
 
         return _dotSprite;
     }
@@ -436,19 +432,16 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private static Sprite GetRingSprite()
     {
         if (_ringSprite == null)
-        {
-            const int size = 256;
-            _ringSprite = CreateRoundSprite(size, distance =>
-                new Color(1f, 1f, 1f, Coverage(6f - Mathf.Abs(distance - (size / 2f - 10f)))));
-        }
+            _ringSprite = CreateRoundSprite(ring: true);
 
         return _ringSprite;
     }
 
-    private static float Coverage(float insideDistance) => Mathf.Clamp01(insideDistance + 0.5f);
-
-    private static Sprite CreateRoundSprite(int size, Func<float, Color> shade)
+    private static Sprite CreateRoundSprite(bool ring)
     {
+        var size = ring ? MarkerPixels.RingSize : MarkerPixels.DotSize;
+        var pixels = new Il2CppStructArray<Color>(size * size);
+        MarkerPixels.Fill(pixels.AsSpan(), ring);
         var texture = new Texture2D(size, size, TextureFormat.RGBA32, true)
         {
             wrapMode = TextureWrapMode.Clamp,
@@ -456,18 +449,19 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
             hideFlags = HideFlags.DontUnloadUnusedAsset,
         };
 
-        var pixels = new Color[size * size];
-        var center = (size - 1) / 2f;
-        for (var y = 0; y < size; y++)
-        for (var x = 0; x < size; x++)
-            pixels[y * size + x] = shade(new Vector2(x - center, y - center).magnitude);
-
-        texture.SetPixels(pixels);
-        texture.Apply(true, true);
-
-        var sprite = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
-        sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
-        return sprite;
+        try
+        {
+            texture.SetPixels(pixels);
+            texture.Apply(true, true);
+            var sprite = Sprite.Create(texture, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.5f));
+            sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            return sprite;
+        }
+        catch
+        {
+            Destroy(texture);
+            throw;
+        }
     }
 
     private void Next()
@@ -477,17 +471,30 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
             return;
 
         _onNext = null;
-        SpawnChoiceStore.Set(_location.Id, _side, _selected?.Spot);
+        SpawnChoiceStore.Set(_location.Id, _side, _selected < 0 ? null : _markers[_selected].Spot);
         Close();
         advance();
     }
 
     private void Close()
     {
-        // Destroy runs at the end of the frame. Ignore any further clicks now.
-        _onNext = null;
+        if (this == null) return;
+        ReleaseContents();
         gameObject.SetActive(false);
         Destroy(gameObject);
+    }
+
+    // Interop keeps InputNode subclasses alive after destruction. Drop all
+    // picker data now, but detach from the screen after input dispatch ends.
+    private void ReleaseContents()
+    {
+        _onNext = null;
+        _location = null;
+        _ownerButton = null;
+        _pulse = null;
+        _infoText = null;
+        _markers = null;
+        _selected = -1;
     }
 
     private void Update()
@@ -499,9 +506,9 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         }
 
         if (Input.GetMouseButtonDown(1))
-            Select(null);
+            Select(-1);
 
-        if (_selected != null)
+        if (_selected >= 0)
             UpdatePulse();
     }
 
@@ -517,8 +524,11 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         if (_instance == this)
             _instance = null;
 
-        if (_screen != null)
-            _screen.Remove(this);
+        ReleaseContents();
+        var screen = _screen;
+        _screen = null;
+        if (screen != null)
+            screen.Remove(this);
     }
 
     public override ETranslateResult TranslateCommand(ECommand command)
