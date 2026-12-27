@@ -10,9 +10,7 @@ param(
 
     [switch]$PackageRelease,
 
-    [switch]$Test,
-
-    [switch]$TestClient
+    [switch]$Test
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,12 +43,10 @@ $buildArgs = @(
 dotnet build @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
 
-if ($Test -or $TestClient) {
+if ($Test) {
     # The solution build above already compiled and checked the plugin.
     dotnet test "$PSScriptRoot\Tests\Infil.Tests.csproj" -c $Configuration "-p:SPTPath=$SPTPath" -p:BuildProjectReferences=false --filter "TestCategory!=Client"
     if ($LASTEXITCODE -ne 0) { throw "Infil tests failed ($LASTEXITCODE)" }
-}
 
-if ($TestClient) {
     & "$PSScriptRoot\Tests\Invoke-ClientTests.ps1" -SPTPath $SPTPath -Configuration $Configuration
 }

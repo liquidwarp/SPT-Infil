@@ -25,7 +25,7 @@ On EFT 48982, both button listeners call controller delegates directly, bypassin
 
 ## Verification
 
-Run [`./build.ps1 -Test`](../build.ps1) for offline checks. `-TestClient` adds a [disposable Unity client](../Tests/Invoke-ClientTests.ps1) for native calls, texture uploads and picker lifetime. It uses a stand-in Fika controller.
+Run [`./build.ps1 -Test`](../build.ps1) for offline checks followed by a [disposable Unity client](../Tests/Invoke-ClientTests.ps1) that checks native calls, texture uploads and picker lifetime. It uses a stand-in Fika controller.
 
 - **Menus and raids.** Manually check Next, Ready, Back, Escape, reopening, confirmation text and failed requests. Verify one advance per choice and no stale selection across PMC and Scav raids, transits or hideout visits.
 - **Maps.** Verify the actual raid ID before aliasing Terminal. The three stock `Terminal_ui` PMC points fall outside the map bounds and the five `Terminal` points fall inside. Check default spawns on missing maps and prompt order with MapVariants.
