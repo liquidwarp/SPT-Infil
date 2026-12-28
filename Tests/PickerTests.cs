@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BepInEx.Logging;
 using EFT;
 using EFT.Game.Spawning;
+using EFT.InputSystem;
 using EFT.UI.Matchmaker;
 using JsonType;
 using Liquidwarp.Infil.Patches;
@@ -10,6 +11,7 @@ using Liquidwarp.Infil.Spawn;
 using Liquidwarp.Infil.UI;
 using NUnit.Framework;
 using Controller = EFT.UI.Matchmaker.MatchMakerSelectionLocationScreen.SelectionLocationScreenController;
+using Object = UnityEngine.Object;
 
 namespace Liquidwarp.Infil.Tests;
 
@@ -35,31 +37,68 @@ public sealed class PickerTests
     }
 
     [Test, Category("Client")]
-    public void PickerAndCoverCanJoinTheNativeInputTree()
+    public void CoverReusesInputButKeepsEachRequestsIdentity()
     {
         var screen = ClientTests.Component<MatchMakerSelectionLocationScreen>();
-        var picker = ClientTests.Component<UI.SpawnPickerWindow>();
-        screen.Add(picker);
-        Assert.That(picker.ShouldLockCursor(), Is.EqualTo(EFT.InputSystem.ECursorResult.ShowCursor));
-        screen.Remove(picker);
         var button = ClientTests.Component<EFT.UI.DefaultUIButton>();
         try
         {
-            UI.SpawnPickerWindow.OpenCover(screen, button);
-            Assert.That(UI.SpawnPickerWindow.IsOpen, Is.True);
+            SpawnPickerWindow.OpenCover(screen, button);
+            Assert.That(SpawnPickerWindow.IsOpen, Is.True);
             var oldRoot = SpawnPickerWindow.CurrentCover;
-            var oldNode = oldRoot.GetComponent<EFT.InputSystem.InputNode>();
+            var input = screen._children[0];
+            Assert.That(input.TranslateCommand(ECommand.Escape), Is.EqualTo(InputNode.ETranslateResult.BlockAll));
             SpawnPickerWindow.OpenCover(screen, button);
             var replacement = SpawnPickerWindow.CurrentCover;
-            UnityEngine.Object.DestroyImmediate(oldRoot);
+            Assert.That(replacement, Is.Not.SameAs(oldRoot));
+            Object.DestroyImmediate(oldRoot);
             Assert.That(SpawnPickerWindow.CurrentCover, Is.SameAs(replacement));
-            Assert.That(oldNode.GetType().GetField("Screen").GetValue(oldNode), Is.Null);
-            UnityEngine.Object.DestroyImmediate(replacement);
+            Assert.That(screen._children.Count, Is.EqualTo(1));
+            Assert.That(screen._children[0].Pointer, Is.EqualTo(input.Pointer));
+            Object.DestroyImmediate(replacement);
             Assert.That(SpawnPickerWindow.CurrentCover, Is.Null);
+            Assert.That(screen._children.Count, Is.Zero);
+            Assert.That(input.gameObject.activeSelf, Is.False);
+            SpawnPickerWindow.OpenCover(screen, button);
+            Assert.That(screen._children[0].Pointer, Is.EqualTo(input.Pointer));
         }
         finally
         {
-            UI.SpawnPickerWindow.CloseCover();
+            if (SpawnPickerWindow.CurrentCover != null) Object.DestroyImmediate(SpawnPickerWindow.CurrentCover);
+        }
+    }
+
+    [Test, Category("Client")]
+    public void PickerInputSurvivesSameFrameReopenAndMovesBetweenScreens()
+    {
+        var first = ClientTests.Component<MatchMakerSelectionLocationScreen>();
+        var second = ClientTests.Component<MatchMakerSelectionLocationScreen>();
+        var root = new UnityEngine.GameObject("First picker");
+        var replacement = new UnityEngine.GameObject("Replacement picker");
+        try
+        {
+            root.AddComponent<SpawnPickerWindow>().Attach(first);
+            var input = first._children[0];
+            Assert.That(input.ShouldLockCursor(), Is.EqualTo(ECursorResult.ShowCursor));
+            Assert.That(input.TranslateCommand(ECommand.Escape), Is.EqualTo(InputNode.ETranslateResult.BlockAll));
+            Assert.That(root.activeSelf, Is.False);
+            Assert.That(first._children.Count, Is.EqualTo(1), "Detach after input dispatch");
+            replacement.AddComponent<SpawnPickerWindow>().Attach(second);
+            Object.DestroyImmediate(root);
+            Assert.That(first._children.Count, Is.Zero);
+            Assert.That(second._children.Count, Is.EqualTo(1));
+            Assert.That(second._children[0].Pointer, Is.EqualTo(input.Pointer));
+            input.TranslateCommand(ECommand.Escape);
+            Assert.That(replacement.activeSelf, Is.False);
+            Object.DestroyImmediate(replacement);
+            Assert.That(second._children.Count, Is.Zero);
+            Assert.That(input.gameObject.activeSelf, Is.False);
+            Assert.That(SpawnPickerWindow.IsOpen, Is.False);
+        }
+        finally
+        {
+            if (root != null) Object.DestroyImmediate(root);
+            if (replacement != null) Object.DestroyImmediate(replacement);
         }
     }
 

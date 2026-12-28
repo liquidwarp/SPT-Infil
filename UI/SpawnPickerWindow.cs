@@ -19,7 +19,7 @@ using UnityEngine.UI;
 
 namespace Liquidwarp.Infil.UI;
 
-public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
+public class SpawnPickerWindow(IntPtr pointer) : MonoBehaviour(pointer)
 {
     private static string GroupNote => FikaClientSpawnPatch.Enabled
         ?"\n\n<color=#B3B3B3><i>With Fika, your choice here overrides spawning together. Without one, in a group set to spawn together, you spawn at the host's location.</i></color>"
@@ -38,6 +38,8 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private static readonly Color MarkerColor = new(0.30f, 0.75f, 1.00f);
 
     private static SpawnPickerWindow _instance;
+    private static ModalInput _pickerInput;
+    private static ModalInput _coverInput;
     internal static GameObject CurrentCover { get; private set; }
     private static Sprite _dotSprite;
     private static Sprite _ringSprite;
@@ -49,7 +51,6 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     private ESideType _side;
     private DefaultUIButton _ownerButton;
     private Action _onNext;
-    private InputNode _screen;
     private TextMeshProUGUI _infoText;
     private int _selected = -1;
 
@@ -66,15 +67,12 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         try
         {
             picker = root.AddComponent<SpawnPickerWindow>();
-            _instance = picker;
             picker._location = location;
             picker._side = side;
             picker._ownerButton = ownerButton;
             picker._onNext = onNext;
 
-            // Child nodes see Escape before the location screen does.
-            picker._screen = screen;
-            screen.Add(picker);
+            picker.Attach(screen);
             picker.Build(mapDef, spots);
         }
         catch
@@ -83,6 +81,13 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
             else Destroy(root);
             throw;
         }
+    }
+
+    // Child nodes see Escape before the location screen does.
+    internal void Attach(InputNode screen)
+    {
+        _instance = this;
+        ModalInput.Attach(ref _pickerInput, screen, this);
     }
 
     public static void CloseOpen()
@@ -96,8 +101,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         CloseCover();
         CurrentCover = CreateCanvas("InfilCover");
         var cover = CurrentCover.AddComponent<Cover>();
-        cover.Screen = screen;
-        screen.Add(cover);
+        ModalInput.Attach(ref _coverInput, screen, cover);
 
         var text = CreateText(CreateBackground(CurrentCover), "Loading", HeaderFont(ownerButton), 24f, FontStyles.Normal);
         text.text = "LOADING SPAWN POINTS...";
@@ -115,6 +119,8 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
     {
         CloseOpen();
         CloseCover();
+        ModalInput.Release(ref _pickerInput);
+        ModalInput.Release(ref _coverInput);
         ReleaseSprite(ref _dotSprite);
         ReleaseSprite(ref _ringSprite);
 
@@ -127,27 +133,75 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         }
     }
 
-    private class Cover(IntPtr pointer) : InputNode(pointer)
+    private sealed class Cover(IntPtr pointer) : MonoBehaviour(pointer)
     {
-        public InputNode Screen;
-
-        public override ETranslateResult TranslateCommand(ECommand command) => ETranslateResult.BlockAll;
-
-        public override void TranslateAxes(ref Il2CppStructArray<float> axes)
-        {
-        }
-
-        public override ECursorResult ShouldLockCursor() => ECursorResult.ShowCursor;
-
         private void OnDestroy()
         {
-            var screen = Screen;
-            Screen = null;
             if (CurrentCover == gameObject)
                 CurrentCover = null;
-            if (screen != null)
-                screen.Remove(this);
+            if (_coverInput != null) _coverInput.Detach(this);
         }
+    }
+
+    // Interop retains injected InputNode subclasses even after Unity destroys them.
+    // Only the two input nodes persist. Each canvas still owns its UI and request identity.
+    private sealed class ModalInput(IntPtr pointer) : InputNode(pointer)
+    {
+        private InputNode _screen;
+        private MonoBehaviour _owner;
+
+        internal static void Attach(ref ModalInput node, InputNode screen, MonoBehaviour owner)
+        {
+            if (node == null)
+            {
+                var root = new GameObject("InfilInput");
+                DontDestroyOnLoad(root);
+                node = root.AddComponent<ModalInput>();
+            }
+            else if (node._screen != null && node._screen != screen)
+                node._screen.Remove(node);
+
+            node._owner = owner;
+            node.gameObject.SetActive(true);
+            if (node._screen != screen)
+            {
+                node._screen = screen;
+                screen.Add(node);
+            }
+        }
+
+        internal void Detach(MonoBehaviour owner)
+        {
+            // The previous canvas can be destroyed after its replacement opened.
+            if (_owner != owner) return;
+            _owner = null;
+            var screen = _screen;
+            _screen = null;
+            gameObject.SetActive(false);
+            if (screen != null) screen.Remove(this);
+        }
+
+        internal static void Release(ref ModalInput node)
+        {
+            if (node != null)
+            {
+                node.Detach(node._owner);
+                Destroy(node.gameObject);
+            }
+            node = null;
+        }
+
+        public override ETranslateResult TranslateCommand(ECommand command)
+        {
+            if (_owner is not SpawnPickerWindow picker) return ETranslateResult.BlockAll;
+            if (!command.IsCommand(ECommand.Escape)) return GetDefaultBlockResult(command);
+            picker.Close();
+            return ETranslateResult.BlockAll;
+        }
+
+        public override void TranslateAxes(ref Il2CppStructArray<float> axes) { }
+
+        public override ECursorResult ShouldLockCursor() => ECursorResult.ShowCursor;
     }
 
     private static TMP_FontAsset HeaderFont(DefaultUIButton button) =>
@@ -484,8 +538,7 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
         Destroy(gameObject);
     }
 
-    // Interop keeps InputNode subclasses alive after destruction. Drop all
-    // picker data now, but detach from the screen after input dispatch ends.
+    // Drop picker data now, but detach from the screen after input dispatch ends.
     private void ReleaseContents()
     {
         _onNext = null;
@@ -525,28 +578,8 @@ public class SpawnPickerWindow(IntPtr pointer) : InputNode(pointer)
             _instance = null;
 
         ReleaseContents();
-        var screen = _screen;
-        _screen = null;
-        if (screen != null)
-            screen.Remove(this);
+        if (_pickerInput != null) _pickerInput.Detach(this);
     }
-
-    public override ETranslateResult TranslateCommand(ECommand command)
-    {
-        if (command.IsCommand(ECommand.Escape))
-        {
-            Close();
-            return ETranslateResult.BlockAll;
-        }
-
-        return GetDefaultBlockResult(command);
-    }
-
-    public override void TranslateAxes(ref Il2CppStructArray<float> axes)
-    {
-    }
-
-    public override ECursorResult ShouldLockCursor() => ECursorResult.ShowCursor;
 
     private static void SetTop(RectTransform rect, float top, float height)
     {

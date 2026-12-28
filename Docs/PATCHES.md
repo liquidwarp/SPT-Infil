@@ -20,13 +20,13 @@ On EFT 48982, both button listeners call controller delegates directly, bypassin
 
 - [Fetch fresh locations](../Spawn/ServerLocations.cs) by `_Id` because a map variant can change after login. Each request owns its loading cover. A stale reply must never advance the screen or close a newer cover. If data, map or spawn points are unavailable, continue once with EFT’s default spawn.
 - [Match the choice](../Spawn/SpawnChoiceStore.cs) to the raid location and side. Only change player spawns for the local profile. Keep EFT’s pick if it falls in the chosen area or none of the chosen points exist. Otherwise prefer unblocked points for that side and use EFT’s distance and random selection helpers. If none qualify, use the whole area.
-- [Release picker state](../UI/SpawnPickerWindow.cs) on close. Interop retains injected `InputNode` subclasses, so clear callbacks, location, controls and markers immediately. Click handlers capture only the picker and an index. Detach both input nodes from the screen in `OnDestroy`, after input dispatch.
+- [Picker lifetime](../UI/SpawnPickerWindow.cs). Interop retains injected `InputNode` subclasses. Reuse one input node for the picker and one for the loading cover across scene changes. Each request still creates its own cover canvas so late replies can identify their owner. Closing the picker clears callbacks, location, controls and markers immediately. Canvas destruction detaches and deactivates its input node after dispatch, unless a replacement already owns it. Plugin unload detaches the nodes and destroys their GameObjects.
 - [MarkerPixels](../UI/MarkerPixels.cs) fills native buffers for the two cached sprites. Unload releases the sprites and textures. A `CanvasGroup` on each non-default layer also dims SVG children that DynamicMaps creates during `LateUpdate`.
 
 ## Verification
 
 Run [`./build.ps1 -Test`](../build.ps1) for offline checks followed by a [disposable Unity client](../Tests/Invoke-ClientTests.ps1) that checks native calls, texture uploads and picker lifetime. It uses a stand-in Fika controller.
 
-- **Menus and raids.** Manually check Next, Ready, Back, Escape, reopening, confirmation text and failed requests. Verify one advance per choice and no stale selection across PMC and Scav raids, transits or hideout visits.
+- **Menus and raids.** Manually check Next, Ready, Back, Escape, reopening, confirmation text and failed requests. Verify one advance per choice and no stale selection across PMC and Scav raids, transits or hideout visits. After both overlays have appeared, repeated openings should leave two `ModalInput` instances in HitchScope across menu snapshots. Check that closed picker and cover components disappear after collections.
 - **Maps.** Verify the actual raid ID before aliasing Terminal. The three stock `Terminal_ui` PMC points fall outside the map bounds and the five `Terminal` points fall inside. Check default spawns on missing maps and prompt order with MapVariants.
 - **Fika.** Test joining human and headless hosts with and without a personal choice. Verify that an unmatched choice preserves the host’s group setting and Fika’s Labyrinth exception.
